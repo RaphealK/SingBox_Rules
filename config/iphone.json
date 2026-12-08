@@ -109,6 +109,7 @@
         "sniffer": ["http", "tls", "stun", "quic", "dns"],
         "timeout": "100ms"
       },
+      {"rule_set": "BlockAD", "action": "reject"},
       {
         "type": "logical",
         "mode": "or",
@@ -154,7 +155,6 @@
       {"network": "icmp", "outbound": "🎯 Direct"},
       {"clash_mode": "Direct", "outbound": "🎯 Direct"},
       {"clash_mode": "Global", "outbound": "🌐 Global"},
-      {"rule_set": "BlockAD", "action": "reject"},
       {"protocol": ["ssh", "bittorrent"], "outbound": "🎯 Direct"},
       {"rule_set": "geosite-private", "outbound": "🎯 Direct"},
       {"rule_set": "geosite-apple", "outbound": "🎯 Direct"},

@@ -104,6 +104,20 @@
     "rules": [
       {
         "type": "logical",
+        "mode": "or",
+        "rules": [
+          {"domain_suffix": "push.apple.com"},
+          {"rule_set": "geoip-telegram"},
+          {"preferred_by": ["tailscale-ep"]}
+        ],
+        "invert": true,
+        "action": "sniff",
+        "sniffer": ["http", "tls", "stun", "quic", "dns"],
+        "timeout": "100ms"
+      },
+      {"rule_set": "BlockAD", "action": "reject"},
+      {
+        "type": "logical",
         "mode": "and",
         "rules": [
           {"inbound": "tun-in"},
@@ -121,19 +135,6 @@
         ],
         "action": "bypass",
         "outbound": "🎯 Direct"
-      },
-      {
-        "type": "logical",
-        "mode": "or",
-        "rules": [
-          {"domain_suffix": "push.apple.com"},
-          {"rule_set": "geoip-telegram"},
-          {"preferred_by": ["tailscale-ep"]}
-        ],
-        "invert": true,
-        "action": "sniff",
-        "sniffer": ["http", "tls", "stun", "quic", "dns"],
-        "timeout": "100ms"
       },
       {
         "type": "logical",
@@ -168,7 +169,6 @@
       {"network": "icmp", "action": "bypass", "outbound": "🎯 Direct"},
       {"clash_mode": "Direct", "action": "bypass", "outbound": "🎯 Direct"},
       {"clash_mode": "Global", "outbound": "🌐 Global"},
-      {"rule_set": "BlockAD", "action": "reject"},
       {"protocol": ["ssh", "bittorrent"], "action": "bypass", "outbound": "🎯 Direct"},
       {"rule_set": "geosite-private", "action": "bypass", "outbound": "🎯 Direct"},
       {"rule_set": "geosite-apple", "action": "bypass", "outbound": "🎯 Direct"},

@@ -44,6 +44,12 @@
         "timeout": "2s"
       },
       {"match_response": true, "rule_set": "geoip-cn", "server": "ali"},
+      {
+        "type": "logical",
+        "mode": "and",
+        "rules": [{"query_type": ["AAAA"]},{"rule_set": "geosite-geolocation-!cn", "invert": true}],
+        "server": "ali"
+      },
       {"query_type": ["A", "AAAA"], "server": "fakeip", "rewrite_ttl": 1}
     ],
     "final": "google",

@@ -33,6 +33,19 @@ const EVALUATE_BLOCK = `      {
       },
       {"match_response": true, "rule_set": "geoip-cn", "server": "ali"},`;
 
+// 桌面端额外规则：非海外域名的 AAAA 查询交给 ali。
+// 原因：国内域名若本身没有 AAAA 记录（如 sss-web.tastientech.com），
+// evaluate 用 google 查 AAAA 会返回空，无法命中 geoip-cn，最终落到 fakeip
+// 兜底拿到 fc00::x 假地址。客户端若优先 IPv6 就会连到假 IP 走代理，
+// 实测导致该域名从 0.14s 劣化到 8.5s 甚至失败。
+// 交给 ali 后：有真实 IPv6 返回真实地址；没有则返回空记录，客户端自动回落 IPv4。
+const AAAA_CN_BLOCK = `      {
+        "type": "logical",
+        "mode": "and",
+        "rules": [{"query_type": ["AAAA"]},{"rule_set": "geosite-geolocation-!cn", "invert": true}],
+        "server": "ali"
+      },`;
+
 function patchFile(name) {
   const p = path.resolve('config', `${name}.json`);
   let src = fs.readFileSync(p, 'utf-8');
@@ -71,7 +84,11 @@ function patchFile(name) {
   if (!fakeipRuleRe.test(src)) {
     throw new Error(`${name}: 未找到 fakeip 兜底规则，无法插入 evaluate`);
   }
-  src = src.replace(fakeipRuleRe, `\n${EVALUATE_BLOCK}$1$2`);
+  // 桌面端需在 match_response 之后再插入 AAAA→ali，避免国内无 AAAA 的域名拿到 fake-ip。
+  // 手机端 AAAA 已被首条 reject 规则拦截，无需此规则。
+  const mobile = MOBILE.includes(name);
+  const block = mobile ? EVALUATE_BLOCK : `${EVALUATE_BLOCK}\n${AAAA_CN_BLOCK}`;
+  src = src.replace(fakeipRuleRe, `\n${block}$1$2`);
 
   if (src === before) {
     throw new Error(`${name}: 未发生任何替换，请检查模板格式`);
@@ -83,7 +100,6 @@ function patchFile(name) {
   const json = JSON.parse(src);
   const fakeip = json.dns.servers.find(s => s.tag === 'fakeip');
   const fakeipRule = json.dns.rules.find(r => r.server === 'fakeip' && r.rewrite_ttl === 1);
-  const mobile = MOBILE.includes(name);
 
   // 断言：关键不变量
   const errs = [];
@@ -96,6 +112,13 @@ function patchFile(name) {
   if (json.dns.rules.some(r => r.rule_set === 'BlockAD')) errs.push('DNS 层仍有 BlockAD');
   if (!json.route.rules.some(r => r.rule_set === 'BlockAD')) errs.push('route 层丢了 BlockAD');
   if (json.dns.rules.some(r => r.race || r.speculative)) errs.push('不应出现 race/speculative');
+  // 桌面端应存在 AAAA→ali 规则；手机端不应有（AAAA 已在首条 reject）
+  const hasAaaaAli = json.dns.rules.some(
+    r => r.server === 'ali' && r.type === 'logical' &&
+      JSON.stringify(r.rules || []).includes('"AAAA"')
+  );
+  if (!mobile && !hasAaaaAli) errs.push('桌面端缺 AAAA→ali 规则');
+  if (mobile && hasAaaaAli) errs.push('手机端不应有 AAAA→ali 规则');
   if (errs.length) throw new Error(`${name}: ${errs.join('; ')}`);
 
   console.log(

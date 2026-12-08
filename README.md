@@ -40,7 +40,7 @@
 | **Headscale / Tailscale** | ✅ 原生端点 (`tailscale-ep`) | ✅ 原生端点 (`tailscale-ep`) | ✅ 原生端点 (`tailscale-ep`) | ✅ 原生端点 (`tailscale-ep`) | ✅ 原生端点 (`tailscale-ep`) |
 | **应用包名分流 (`package_name`)** | 无 | 无 | 无 | ✅ 微信/支付宝/网银/高德 App 强制直连防风控 | 无（iOS 系统沙盒限制） |
 | **策略组命名风格** | **统一 Emoji + 英文**（支持各业务组独立选节点） | **统一 Emoji + 英文**（支持各业务组独立选节点） | **统一 Emoji + 英文**（支持各业务组独立选节点） | **统一 Emoji + 英文**（支持各业务组独立选节点） | **统一 Emoji + 英文**（支持各业务组独立选节点） |
-| **DNS 架构** | **HTTP/3 (`ali`)** + `prefer_ipv4` + `timeout: 5s` + FakeIP 双栈 | **HTTP/3 (`ali`)** + `prefer_ipv4` + `timeout: 5s` + FakeIP 双栈 | **HTTP/3 (`ali`)** + `neighbor_domain` + `prefer_ipv4` + `timeout: 5s` + FakeIP 双栈 | **HTTP/3 (`ali`)** + `timeout: 5s` + 纯 IPv4（拦截 AAAA 与 IPv6） | **HTTP/3 (`ali`)** + `timeout: 5s` + 纯 IPv4（拦截 AAAA 与 IPv6） |
+| **DNS 架构** | **DoH (`ali`/`tx`)** + `evaluate` 分流 + `prefer_ipv4` + `timeout: 5s` + FakeIP 双栈 | **DoH (`ali`/`tx`)** + `evaluate` 分流 + `prefer_ipv4` + `timeout: 5s` + FakeIP 双栈 | **DoH (`ali`/`tx`)** + `evaluate` 分流 + `neighbor_domain` + `prefer_ipv4` + `timeout: 5s` + FakeIP 双栈 | **DoH (`ali`/`tx`)** + `evaluate` 分流 + `timeout: 5s` + 纯 IPv4（拦截 AAAA 与 IPv6） | **DoH (`ali`/`tx`)** + `evaluate` 分流 + `timeout: 5s` + 纯 IPv4（拦截 AAAA 与 IPv6） |
 | **Game & Steam 规则** | **三层优化**（国服/下载直连，联机直连，社区/商店代理） | **三层优化**（国服/下载直连，联机直连，社区/商店代理） | **三层优化**（国服/下载直连，联机直连，社区/商店代理） | **三层优化**（国服/下载直连，联机直连，社区/商店代理） | **三层优化**（国服/下载直连，联机直连，社区/商店代理） |
 | **Apple 服务** | 统一直连（`🎯 Direct`） | 统一直连（`🎯 Direct`） | 统一直连（`🎯 Direct`） | 统一直连（`🎯 Direct`） | 统一直连（`🎯 Direct`） |
 | **家庭透明代理与直连模式** | 直连模式（`Direct`）下 DNS 走 `local`（局域网 DHCP），流量走桥接 | 直连模式（`Direct`）下 DNS 走 `local`（局域网 DHCP），流量内核 bypass 直通 | 本机即为透明代理宿主机 | 连入 `KsRouter` 自动内核 bypass + local DNS；支持 Direct 模式 | 连入 `KsRouter` 自动走直连 + local DNS；支持 Direct 模式 |
@@ -54,10 +54,12 @@
 ### 3.1 DNS 解析流水线 (`dns`)
 1. **屏蔽 HTTPS/SVCB 与移动端彻底关闭 IPv6**：拒绝 `HTTPS` 和 `SVCB` 查询防止客户端绕过分流；在移动端（`iphone.json` / `android.json`）TUN 入站仅配置 IPv4 地址，前置拒绝 `AAAA` 查询且使用 `ipv4_only` 策略，路由规则拦截所有 `ip_version: 6` 流量，从系统内核层彻底关闭移动端 IPv6 协议族，根治移动网络/公共 Wi-Fi 无公网 IPv6 导致的 Happy Eyeballs 超时与网络假死（Tailscale 走 `100.64.0.0/10` IPv4 互联）。
 2. **模式优先**：`Direct` 模式 DNS 默认走 `local`（局域网 DHCP/原生 DNS，OpenWrt 端额外启用 `neighbor_domain: [".", ".lan"]` 局域网邻居主机名解析），`Global` 模式返回 `fakeip`。连入家庭部署透明代理的 Wi-Fi（如 `KsRouter`）时，客户端切换为直连（Direct）模式即可获得最高性能与原生局域网 DNS。
-3. **FakeIP 过滤**：
+3. **DoH 服务器自举**：`tx`（`doh.pub`）通过 `hosts` 预定义 IP（`1.12.12.21` / `120.53.53.53`）解析，避免「用 DNS 解析 DNS」的循环依赖；`ali` 直接使用 IP 形式的 DoH 端点。
+4. **FakeIP 过滤**：
    - 命中 `fakeipfilter-cn`、`geosite-cn`、`geosite-microsoft@cn`、`geosite-apple`、`geosite-private` $\rightarrow$ 走 `ali` 解析真实国内 IP。
    - 命中 `fakeipfilter-!cn`（STUN、NTP、游戏联机等不可用 FakeIP 的海外域名） $\rightarrow$ 走 `google`（通过 `🌍 Proxy` 出站）解析真实海外 IP。
-4. **未知域名双路并行竞态探测 (`evaluate` + `race` + `speculative` + `respond`)**：对非 `geosite-geolocation-!cn` 的查询，利用 1.14 新特性同时并发通过 `ali`（直连 H3）与 `google`（携带 `client_subnet: 223.5.5.0/24`、`speculative: true`）进行竞态评估（`race: true`）；任一响应率先命中 `geoip-cn` 即通过 `action: "respond"` 0ms 直接返回已评估的真实国内 IP 并自动取消另一路查询，彻底消除二次查询等待；若均未命中 `geoip-cn` 则立即分配 `fakeip`（`rewrite_ttl: 1`）。
+5. **国内域名兜底识别 (`evaluate` + `match_response`，无 race)**：对**非** `geosite-geolocation-!cn`（即疑似国内、但未被 `geosite-cn` 收录）的 `A`/`AAAA` 查询，先用 `google`（携带 `client_subnet: 223.5.5.0/24`）做一次**求值判定**，再通过 `match_response` 检查其响应 IP 是否落在 `geoip-cn` 网段：命中则改用 `ali` 返回**真实国内 IP**（不进 FakeIP），未命中才分配 `fakeip`（`rewrite_ttl: 1`）。
+   > ⚠️ **不要**给该规则加 `race` / `speculative` / `tag`：那会让 `ali` 与 `google` 竞速、并发的国内查询泄露给 Google，导致「DNS 泄露」与「海外 CDN 调度错乱」（详见 `b49ba9f` 的反向教训）。本方案只把 `google` 结果用于**判定**，实际应答始终来自 `ali`。
 
 ### 3.2 新增或调整分流规则
 当需要新增一个业务分流（例如新增规则集与对应策略组）时，按顺序在五端同步修改 3 处：
@@ -175,7 +177,7 @@ OpenWrt 端配置采用最优雅、最纯粹的 **纯 TUN 原生透明代理架�
 ### 工作原理与设计优势
 - **dnsmasq 维持系统默认状态**：`dnsmasq` 正常监听 53 端口，专职负责局域网 DHCP IP 下发与 `.lan` 内网主机名解析；
 - **宿主机解析天然闭环**：路由器本地 `/etc/resolv.conf`（`127.0.0.1:53`）完美生效，`sysntpd` 自动授时与 `opkg update` 无需任何配置即可秒级响应；
-- **TUN 内核级自动劫持 (`auto_redirect`)**：当 `dnsmasq` 或客户端向公网 DNS 发起查询时，UDP 53 流量在经过网络层 OUTPUT / PREROUTING 链时，会被 Sing-Box 的 TUN 驱动无感捕获并自动触发 `{"port": 53, "action": "hijack-dns"}`，统一享受阿里 H3 极速解析、FakeIP 分流与 BlockAD 过滤；
+- **TUN 内核级自动劫持 (`auto_redirect`)**：当 `dnsmasq` 或客户端向公网 DNS 发起查询时，UDP 53 流量在经过网络层 OUTPUT / PREROUTING 链时，会被 Sing-Box 的 TUN 驱动无感捕获并自动触发 `{"port": 53, "action": "hijack-dns"}`，统一享受 DoH 极速解析、FakeIP 分流；BlockAD 广告拦截在 **route 层** `reject` 生效（不再于 DNS 层返回 NXDOMAIN，避免小程序因解析失败报「网络异常」）；
 - **零额外端口，零规则跳转**：彻底移除冗余的 5353 监听与 route-options 规则，全端架构高度纯净统一。
 
 ### OpenWrt 部署检查

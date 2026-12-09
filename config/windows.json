@@ -10,8 +10,7 @@
       {
         "tag": "fakeip",
         "type": "fakeip",
-        "inet4_range": "198.19.0.0/16",
-        "inet6_range": "fc00::/18"
+        "inet4_range": "198.19.0.0/16"
       },
       {"tag": "ts-dns", "type": "tailscale", "endpoint": "tailscale-ep", "accept_search_domain": true}
     ],

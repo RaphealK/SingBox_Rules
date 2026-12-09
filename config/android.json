@@ -4,8 +4,6 @@
     "servers": [
       {"tag": "local", "type": "local"},
       {"tag": "ali", "type": "https", "server": "223.5.5.5"},
-      {"tag": "tx", "type": "https", "server": "doh.pub", "domain_resolver": "hosts"},
-      {"tag": "hosts", "type": "hosts", "predefined": {"doh.pub": ["1.12.12.21", "120.53.53.53"]}},
       {"tag": "google", "type": "https", "server": "8.8.8.8", "detour": "🌍 Proxy"},
       {
         "tag": "fakeip",
@@ -16,10 +14,10 @@
     ],
     "rules": [
       {"query_type": ["HTTPS", "SVCB", "AAAA"], "action": "reject"},
-      {"wifi_ssid": ["KsRouter", "KsRouter-5G"], "server": "local"},
       {"clash_mode": "Direct", "server": "local"},
       {"clash_mode": "Global", "server": "fakeip"},
       {"preferred_by": "ts-dns", "server": "ts-dns"},
+      {"wifi_ssid": ["KsRouter", "KsRouter-5G"], "server": "local"},
       {
         "rule_set": [
           "fakeipfilter-cn",
@@ -37,7 +35,7 @@
       {
         "type": "logical",
         "mode": "and",
-        "rules": [{"query_type": ["A", "AAAA"]},{"rule_set": "geosite-geolocation-!cn", "invert": true}],
+        "rules": [{"query_type": ["A"]},{"rule_set": "geosite-geolocation-!cn", "invert": true}],
         "action": "evaluate",
         "server": "google",
         "client_subnet": "223.5.5.0/24",
@@ -100,6 +98,7 @@
         "type": "logical",
         "mode": "or",
         "rules": [
+          {"port": 53},
           {"domain_suffix": "push.apple.com"},
           {"rule_set": "geoip-telegram"},
           {"preferred_by": ["tailscale-ep"]}
@@ -108,6 +107,15 @@
         "action": "sniff",
         "sniffer": ["http", "tls", "stun", "quic", "dns"],
         "timeout": "100ms"
+      },
+      {
+        "type": "logical",
+        "mode": "or",
+        "rules": [
+          {"port": 53},
+          {"protocol": "dns"}
+        ],
+        "action": "hijack-dns"
       },
       {"rule_set": "BlockAD", "action": "reject"},
       {
@@ -127,15 +135,6 @@
           }
         ],
         "action": "bypass"
-      },
-      {
-        "type": "logical",
-        "mode": "or",
-        "rules": [
-          {"port": 53},
-          {"protocol": "dns"}
-        ],
-        "action": "hijack-dns"
       },
       {
         "preferred_by": [

@@ -14,6 +14,7 @@
     ],
     "rules": [
       {"query_type": ["HTTPS", "SVCB", "AAAA"], "action": "reject"},
+      {"wifi_ssid": ["KsRouter", "KsRouter-5G"], "server": "local"},
       {"preferred_by": "ts-dns", "server": "ts-dns"},
       {"clash_mode": "Direct", "server": "local"},
       {"clash_mode": "Global", "server": "fakeip"},
@@ -98,6 +99,7 @@
         "mode": "and",
         "rules": [
           {"port": 53, "invert": true},
+          {"wifi_ssid": ["KsRouter", "KsRouter-5G"], "invert": true},
           {"ip_cidr": ["0.0.0.0/0", "::/0"], "invert": true},
           {"preferred_by": ["tailscale-ep"]}
         ],
@@ -127,6 +129,7 @@
         ],
         "action": "hijack-dns"
       },
+      {"wifi_ssid": ["KsRouter", "KsRouter-5G"], "outbound": "🎯 Direct"},
       {"rule_set": "BlockAD", "action": "reject"},
       {"ip_version": 6, "rule_set": "local-lan-networks", "action": "reject", "no_drop": true},
       {"rule_set": "local-lan-networks", "outbound": "🎯 Direct"},

@@ -14,9 +14,9 @@
     ],
     "rules": [
       {"query_type": ["HTTPS", "SVCB"], "action": "reject"},
+      {"preferred_by": "ts-dns", "server": "ts-dns"},
       {"clash_mode": "Direct", "server": "local"},
       {"clash_mode": "Global", "server": "fakeip"},
-      {"preferred_by": "ts-dns", "server": "ts-dns"},
       {
         "rule_set": [
           "fakeipfilter-cn",
@@ -95,12 +95,23 @@
     "rules": [
       {
         "type": "logical",
+        "mode": "and",
+        "rules": [
+          {"port": 53, "invert": true},
+          {"ip_cidr": ["0.0.0.0/0", "::/0"], "invert": true},
+          {"preferred_by": ["tailscale-ep"]}
+        ],
+        "action": "resolve",
+        "server": "ts-dns"
+      },
+      {
+        "type": "logical",
         "mode": "or",
         "rules": [
           {"port": 53},
           {"domain_suffix": "push.apple.com"},
           {"rule_set": "geoip-telegram"},
-          {"preferred_by": ["tailscale-ep"]}
+          {"rule_set": "tailscale-private-networks", "preferred_by": ["tailscale-ep"]}
         ],
         "invert": true,
         "action": "sniff",
@@ -117,6 +128,8 @@
         "action": "hijack-dns"
       },
       {"rule_set": "BlockAD", "action": "reject"},
+      {"rule_set": "local-lan-networks", "outbound": "🎯 Direct"},
+      {"rule_set": "tailscale-private-networks", "preferred_by": ["tailscale-ep"], "outbound": "tailscale-ep"},
       {
         "type": "logical",
         "mode": "and",
@@ -124,7 +137,6 @@
           {"inbound": "tun-in"},
           {"port": [53, 853], "invert": true},
           {"clash_mode": "Global", "invert": true},
-          {"preferred_by": ["tailscale-ep"], "invert": true},
           {
             "type": "logical",
             "mode": "or",
@@ -136,12 +148,6 @@
         ],
         "action": "bypass",
         "outbound": "🎯 Direct"
-      },
-      {
-        "preferred_by": [
-          "tailscale-ep"
-        ],
-        "outbound": "tailscale-ep"
       },
       {
         "ip_is_private": true,
@@ -177,10 +183,43 @@
       {"rule_set": "geosite-steam", "outbound": "🎮 Steam"},
       {"rule_set": "geosite-geolocation-!cn", "outbound": "🌍 Proxy"},
       {"inbound": "mixed-in", "action": "resolve"},
+      {"inbound": "mixed-in", "rule_set": "local-lan-networks", "outbound": "🎯 Direct"},
+      {"inbound": "mixed-in", "rule_set": "tailscale-private-networks", "preferred_by": ["tailscale-ep"], "outbound": "tailscale-ep"},
+      {"inbound": "mixed-in", "ip_is_private": true, "outbound": "🎯 Direct"},
       {"rule_set": "geoip-telegram", "outbound": "✈️ Telegram"},
       {"rule_set": "geoip-cn", "action": "bypass", "outbound": "🎯 Direct"}
     ],
     "rule_set": [
+      {
+        "type": "inline",
+        "tag": "local-lan-networks",
+        "rules": [{"ip_cidr": ["127.0.0.0/8", "::1/128"]}]
+      },
+      {
+        "type": "inline",
+        "tag": "tailscale-private-networks",
+        "rules": [{
+          "type": "logical",
+          "mode": "and",
+          "rules": [
+            {"ip_cidr": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"]},
+            {
+              "ip_cidr": [
+                "0.0.0.0/5", "8.0.0.0/7", "11.0.0.0/8", "12.0.0.0/6", "16.0.0.0/4",
+                "32.0.0.0/3", "64.0.0.0/3", "96.0.0.0/6", "100.0.0.0/10", "100.128.0.0/9",
+                "101.0.0.0/8", "102.0.0.0/7", "104.0.0.0/5", "112.0.0.0/4", "128.0.0.0/3",
+                "160.0.0.0/5", "168.0.0.0/6", "172.0.0.0/12", "172.32.0.0/11", "172.64.0.0/10",
+                "172.128.0.0/9", "173.0.0.0/8", "174.0.0.0/7", "176.0.0.0/4", "192.0.0.0/9",
+                "192.128.0.0/11", "192.160.0.0/13", "192.169.0.0/16", "192.170.0.0/15", "192.172.0.0/14",
+                "192.176.0.0/12", "192.192.0.0/10", "193.0.0.0/8", "194.0.0.0/7", "196.0.0.0/6",
+                "200.0.0.0/5", "208.0.0.0/4", "224.0.0.0/3", "::/1", "8000::/2",
+                "c000::/3", "e000::/4", "f000::/5", "f800::/6", "fe00::/7"
+              ],
+              "invert": true
+            }
+          ]
+        }]
+      },
       {
         "tag": [
           "fakeipfilter-cn",

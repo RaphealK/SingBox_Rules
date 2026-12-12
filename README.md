@@ -30,7 +30,7 @@
 | 模块 / 配置项 | `windows.json` (Windows) | `linux.json` (Linux) | `openwrt.json` (OpenWrt) | `android.json` (Android Root) | `iphone.json` (iPhone) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **特殊出站 (`outbounds`)** | 额外包含 `🌉 Bridge` (bridge) | 无 | 无 | 无 | 无 |
-| **首条路由 (`route.rules[0]`)** | `preferred_by: ["🌉 Bridge"]` 走桥接（含内网/国内 IP） | `tun-in` 非全局下私有/非 Tailscale/国内 IP `bypass` | `tun-in` 非全局下私有/非 Tailscale/国内 IP `bypass` | 非全局下私有/非 Tailscale/国内 IP `bypass` | 无（直接从 sniff 开始） |
+| **快速直连与 Tailscale** | 本地网段优先直连，其余符合条件的国内和私网地址可走 Bridge | 非全局模式下，TUN 入站的国内公网地址可走 `bypass` | 同 Linux，已知本地子网优先于异地同号子网 | 使用 TUN 快速直连和应用分流 | 使用普通直连出站和业务分流 |
 | **TUN 入站** | `platform.http_proxy` (`127.0.0.1:7890`) | `auto_redirect: true`, `exclude_mptcp: true` | `auto_redirect: true`, `exclude_mptcp: true` | `auto_redirect: true`, `strict_route: true`, `platform.http_proxy` | `strict_route: true`, `platform.http_proxy` |
 | **HTTP 下载客户端 (`http_clients`)** | `detour: 🎯 Direct` | `detour: 🎯 Direct` | `detour: 🎯 Direct` | `detour: 🎯 Direct` | `engine: "apple"`, `detour: 🎯 Direct` |
 | **混合入站** | `0.0.0.0:7890` | `0.0.0.0:7890` | `0.0.0.0:7890` | `127.0.0.1:7890`（移动安全绑定） | `127.0.0.1:7890`（移动安全绑定） |
@@ -43,7 +43,7 @@
 | **DNS 架构** | **DoH (`ali`/`tx`)** + `evaluate` 分流 + `prefer_ipv4` + `timeout: 5s` + FakeIP 双栈 | **DoH (`ali`/`tx`)** + `evaluate` 分流 + `prefer_ipv4` + `timeout: 5s` + FakeIP 双栈 | **DoH (`ali`/`tx`)** + `evaluate` 分流 + `neighbor_domain` + `prefer_ipv4` + `timeout: 5s` + FakeIP 双栈 | **DoH (`ali`/`tx`)** + `evaluate` 分流 + `timeout: 5s` + 纯 IPv4（拦截 AAAA 与 IPv6） | **DoH (`ali`/`tx`)** + `evaluate` 分流 + `timeout: 5s` + 纯 IPv4（拦截 AAAA 与 IPv6） |
 | **Game & Steam 规则** | **三层优化**（国服/下载直连，联机直连，社区/商店代理） | **三层优化**（国服/下载直连，联机直连，社区/商店代理） | **三层优化**（国服/下载直连，联机直连，社区/商店代理） | **三层优化**（国服/下载直连，联机直连，社区/商店代理） | **三层优化**（国服/下载直连，联机直连，社区/商店代理） |
 | **Apple 服务** | 统一直连（`🎯 Direct`） | 统一直连（`🎯 Direct`） | 统一直连（`🎯 Direct`） | 统一直连（`🎯 Direct`） | 统一直连（`🎯 Direct`） |
-| **家庭透明代理与直连模式** | 直连模式（`Direct`）下 DNS 走 `local`（局域网 DHCP），流量走桥接 | 直连模式（`Direct`）下 DNS 走 `local`（局域网 DHCP），流量内核 bypass 直通 | 本机即为透明代理宿主机 | 连入 `KsRouter` 自动内核 bypass + local DNS；支持 Direct 模式 | 连入 `KsRouter` 自动走直连 + local DNS；支持 Direct 模式 |
+| **家庭透明代理与直连模式** | 直连模式（`Direct`）下 DNS 走 `local`（局域网 DHCP），流量走桥接 | 直连模式（`Direct`）下 DNS 走 `local`（局域网 DHCP），流量内核 bypass 直通 | 本机即为透明代理宿主机 | 按所选模式分流，Direct 模式默认使用本地 DNS | 按所选模式分流，Direct 模式默认使用本地 DNS |
 
 ---
 
@@ -53,7 +53,7 @@
 
 ### 3.1 DNS 解析流水线 (`dns`)
 1. **屏蔽 HTTPS/SVCB 与移动端彻底关闭 IPv6**：拒绝 `HTTPS` 和 `SVCB` 查询防止客户端绕过分流；在移动端（`iphone.json` / `android.json`）TUN 入站仅配置 IPv4 地址，前置拒绝 `AAAA` 查询且使用 `ipv4_only` 策略，路由规则拦截所有 `ip_version: 6` 流量，从系统内核层彻底关闭移动端 IPv6 协议族，根治移动网络/公共 Wi-Fi 无公网 IPv6 导致的 Happy Eyeballs 超时与网络假死（Tailscale 走 `100.64.0.0/10` IPv4 互联）。
-2. **模式优先**：`Direct` 模式 DNS 默认走 `local`（局域网 DHCP/原生 DNS，OpenWrt 端额外启用 `neighbor_domain: [".", ".lan"]` 局域网邻居主机名解析），`Global` 模式返回 `fakeip`。连入家庭部署透明代理的 Wi-Fi（如 `KsRouter`）时，客户端切换为直连（Direct）模式即可获得最高性能与原生局域网 DNS。
+2. **MagicDNS 与模式顺序**。通过查询类型过滤后，Tailscale 管理的名称优先交给 `ts-dns`。配置自定义 Headscale 控制域名时，Sub-Store 脚本在 `ts-dns` 前插入该域名的 `ali` 解析规则。其余查询在 `Direct` 模式下使用 `local`，在 `Global` 模式下使用 `fakeip`。OpenWrt 的 `local` 支持通过 `neighbor_domain` 解析局域网邻居主机名。
 3. **DoH 服务器自举**：`tx`（`doh.pub`）通过 `hosts` 预定义 IP（`1.12.12.21` / `120.53.53.53`）解析，避免「用 DNS 解析 DNS」的循环依赖；`ali` 直接使用 IP 形式的 DoH 端点。
 4. **FakeIP 过滤**：
    - 命中 `fakeipfilter-cn`、`geosite-cn`、`geosite-microsoft@cn`、`geosite-apple`、`geosite-private` $\rightarrow$ 走 `ali` 解析真实国内 IP。
@@ -108,7 +108,8 @@ https://gh-proxy.com/https://raw.githubusercontent.com/xream/scripts/main/surge/
 ### 五端内置 1.14 精简架构与能力概览
 - **零硬编码默认模板**：默认仅开启 `accept_routes: true`、`listen_port: 41641` 及平台对应的 `ssh_server: true`（`iphone.json` 因 iOS 沙盒限制不开启）。
 - **原生 MagicDNS (`ts-dns`)**：启用 `accept_search_domain: true` 与 `preferred_by: "ts-dns"`，支持单标签短主机名直连。
-- **动态子网路由 (`preferred_by`)**：移除硬编码的 `100.64.0.0/10` 等冗余规则，统一由 `preferred_by: ["tailscale-ep"]` 动态匹配 Tailscale 虚拟内网及所有远端子网路由；OpenWrt / Linux 同时支持异地设备入站访问局域网子网路由（自动用户态 SNAT 转发）。
+- **Tailscale 出站范围**。五端先匹配本地网段，再检查 `preferred_by`。只有已知目标地址或全部 DNS 候选地址都属于 RFC 1918 私网、`100.64.0.0/10` 或 `fc00::/7` 时，才允许走 Tailscale。公私混合应答继续按普通路由处理，`mixed-in` 解析后也执行同一检查。
+- **本地子网优先**。本机回环和本设备发布的私有子网优先直连。在固定网关上，可用 `local_cidrs` 补充与远端重叠的本地网段，例如只在 LAN 使用的 IPv6 ULA。
 - **全动态传参注入**：支持按需注入 `control_url`、`hostname`、`auth_key`、`advertise_routes` 及 ACL 标签（如 `tag:admin`、`tag:share`、`tag:relay`、`tag:user`）。
 
 ### 使用方法
@@ -126,6 +127,7 @@ https://gh-proxy.com/https://raw.githubusercontent.com/RaphealK/SingBox_Rules/ma
   - `tags` / `advertise_tags`: 逗号分隔的 ACL 标签列表，如 `tag:admin,tag:share,tag:relay,tag:user`（不传则作为个人设备，支持 Taildrop）
 - **核心路由与中继控制**：
   - **是否广播内网地址** (`advertise_routes` / `routes`): 逗号分隔的广播内网子网 CIDR（如 `advertise_routes=192.168.1.0/24`）；不传或传 `false` 则不广播内网地址。
+  - **额外本地网段** (`local_cidrs`) 接受逗号分隔的私网、CGNAT 或 ULA 前缀。发布私有子网的网关始终优先直连这些额外网段。其他客户端逐个比较目标与当前默认接口，两者均匹配同一前缀时才优先直连。客户端需要能向内核提供默认接口地址；前缀相同的两个 Wi-Fi 会得到相同结果。
   - **是否接收地址** (`accept_routes` / `accept`): 是否接收其他节点广播的子网路由，传 `true` 或 `false`（默认 `true`）。
   - **是否作为 Peer Relay 节点** (`peer_relay` / `relay` / `relay_server_port`):
     - 传 `peer_relay=true`（或 `relay=true`）：启用 Peer Relay 并默认监听 `40000` 端口；

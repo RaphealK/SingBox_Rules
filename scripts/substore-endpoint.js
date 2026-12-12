@@ -16,6 +16,8 @@
  *     tag:admin, tag:share, tag:relay, tag:user（可省略 tag: 前缀）
  * - auth_key / key: 预授权密钥（不传则通过客户端或 Web 面板交互式登录）
  * - advertise_routes / routes: 逗号分隔的广播内网子网路由 CIDR（如 192.168.1.0/24；不传或传 false 则不广播）
+ * - local_cidrs / local_networks / networks: 额外的本地私网、CGNAT 或 ULA 前缀，不参与广播。
+ *     已广播私网的网关将它们固定为本地；其他客户端仅在当前默认接口与相应前缀重叠时优先使用本地规则。
  * - accept_routes: 是否接收其他节点广播的子网路由，true 或 false（默认：true）
  * - peer_relay / relay / relay_server_port: 是否作为 Peer Relay 对等中继节点：
  *     传 true 默认监听 40000 端口；传具体数字（如 40000）则监听该端口；不传或传 false 则不作为 Peer Relay 节点
@@ -90,7 +92,7 @@ function isValidIPv4(ip) {
   const parts = ip.split(".");
   if (parts.length !== 4) return false;
   return parts.every(p => {
-    if (!/^\d{1,3}$/.test(p)) return false;
+    if (!/^(0|[1-9]\d{0,2})$/.test(p)) return false;
     const n = Number(p);
     return n >= 0 && n <= 255;
   });
@@ -98,7 +100,17 @@ function isValidIPv4(ip) {
 
 function isValidIPv6(ip) {
   if (!ip.includes(":")) return false;
-  return /^[0-9a-fA-F:]+$/.test(ip);
+  if (ip.includes(".")) {
+    const lastColon = ip.lastIndexOf(":");
+    if (!isValidIPv4(ip.slice(lastColon + 1))) return false;
+    ip = ip.slice(0, lastColon + 1) + "0:0";
+  }
+  const sides = ip.split("::");
+  if (sides.length > 2) return false;
+  const groups = sides.filter(Boolean).join(":").split(":");
+  if (ip === "::") return true;
+  if (!groups.every(group => /^[0-9a-f]{1,4}$/i.test(group))) return false;
+  return sides.length === 2 ? groups.length < 8 : groups.length === 8;
 }
 
 function extractFirstPort(rawList) {
@@ -191,7 +203,9 @@ function normalizeRoutes(rawList) {
     const s = cleanValue(String(rawItem));
     if (!s || ignoredTokens.has(s.toLowerCase())) return;
     if (s.includes("/")) {
-      const [ip, prefixStr] = s.split("/");
+      const fields = s.split("/");
+      if (fields.length !== 2) return;
+      const [ip, prefixStr] = fields;
       const prefix = parseInt(prefixStr, 10);
       if (isValidIPv4(ip) && prefix >= 0 && prefix <= 32 && String(prefix) === prefixStr) {
         result.push(`${ip}/${prefix}`);
@@ -205,6 +219,50 @@ function normalizeRoutes(rawList) {
     }
   });
   return result;
+}
+
+// 只接受完整落在 RFC 1918、RFC 6598 或 RFC 4193 范围内的前缀。
+function isLocalSubnet(cidr) {
+  const [ip, bits] = cidr.split("/");
+  const prefix = Number(bits);
+  if (ip.includes(":")) return prefix >= 7 && /^f[cd][0-9a-f]{2}:/i.test(ip);
+  const [first, second] = ip.split(".").map(Number);
+  return (first === 10 && prefix >= 8) ||
+    (first === 172 && second >= 16 && second <= 31 && prefix >= 12) ||
+    (first === 192 && second === 168 && prefix >= 16) ||
+    (first === 100 && second >= 64 && second <= 127 && prefix >= 10);
+}
+
+function updateLocalNetworks(route, advertised, explicit) {
+  if (!Array.isArray(route.rule_set)) return;
+  const localSet = route.rule_set.find(set => set.type === "inline" && set.tag === "local-lan-networks");
+  if (!localSet) return;
+  const advertisedLocal = advertised.filter(isLocalSubnet);
+  const explicitLocal = [...new Set(normalizeRoutes(parseList(explicit)).filter(isLocalSubnet))];
+  // 网关的默认接口可能是 WAN；它广播的子网和显式声明的 LAN 均走本地规则。
+  const fixed = new Set(["127.0.0.0/8", "::1/128", ...advertisedLocal]);
+  if (advertisedLocal.length > 0) {
+    explicitLocal.forEach(cidr => fixed.add(cidr));
+  }
+  localSet.rules = [{ ip_cidr: [...fixed] }];
+  if (advertisedLocal.length === 0) {
+    // 每条规则单独绑定同一前缀，避免当前连接一个 LAN 时误将另一个 LAN 也视作本地。
+    for (const cidr of explicitLocal) {
+      localSet.rules.push({ ip_cidr: [cidr], default_interface_address: [cidr] });
+    }
+  }
+}
+
+function replaceEndpointTag(rule, previousTag, tag) {
+  if (rule.outbound === previousTag) rule.outbound = tag;
+  if (Array.isArray(rule.preferred_by)) {
+    rule.preferred_by = rule.preferred_by.map(value => value === previousTag ? tag : value);
+  } else if (rule.preferred_by === previousTag) {
+    rule.preferred_by = tag;
+  }
+  if (rule.type === "logical" && Array.isArray(rule.rules)) {
+    rule.rules.forEach(child => replaceEndpointTag(child, previousTag, tag));
+  }
 }
 
 function normalizeTags(tagsInput) {
@@ -252,6 +310,7 @@ function process() {
     ep => ep.type === "tailscale" || ep.tag === tag
   );
 
+  const previousTag = (tsEndpoint && tsEndpoint.tag) || "tailscale-ep";
   if (!tsEndpoint) {
     tsEndpoint = {
       type: "tailscale",
@@ -444,21 +503,13 @@ function process() {
   }
 
   // 5. 自动同步路由规则 (route.rules)
-  if (config.route && Array.isArray(config.route.rules)) {
-    // 同步首条逻辑规则中的 preferred_by 排除项与动态子网路由规则
-    config.route.rules.forEach(r => {
-      if (Array.isArray(r.preferred_by) && r.outbound === "tailscale-ep") {
-        r.preferred_by = [tag];
-        r.outbound = tag;
-      }
-      if (r.type === "logical" && Array.isArray(r.rules)) {
-        r.rules.forEach(sub => {
-          if (Array.isArray(sub.preferred_by) && sub.preferred_by.includes("tailscale-ep")) {
-            sub.preferred_by = [tag];
-          }
-        });
-      }
-    });
+  if (config.route) {
+    const explicit = args.local_cidrs !== undefined ? args.local_cidrs :
+      args.local_networks !== undefined ? args.local_networks : args.networks;
+    updateLocalNetworks(config.route, tsEndpoint.advertise_routes || [], explicit);
+    if (previousTag !== tag && Array.isArray(config.route.rules)) {
+      config.route.rules.forEach(rule => replaceEndpointTag(rule, previousTag, tag));
+    }
   }
 
   return isString ? JSON.stringify(config, null, 2) : config;

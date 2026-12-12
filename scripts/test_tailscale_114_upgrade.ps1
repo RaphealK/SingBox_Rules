@@ -71,8 +71,14 @@ foreach ($cfg in $tsConfigs) {
 
     # 3. 验证已移除重复冗余的 Tailscale 路由规则，仅保留 preferred_by 动态路由，且 sniff 排除了 tailscale-ep
     $prefRoute = $json.route.rules | Where-Object { $_.preferred_by -contains "tailscale-ep" -and $_.outbound -eq "tailscale-ep" }
-    if ($null -eq $prefRoute) {
-        throw "$cfg 缺失 preferred_by: [tailscale-ep] 路由规则"
+    if (@($prefRoute).Count -ne 2) {
+        throw "$cfg 应同时保护首次分流和 mixed-in 解析后的 Tailscale 分流"
+    }
+    foreach ($rule in $prefRoute) {
+        $index = [Array]::IndexOf($json.route.rules, $rule)
+        if ($rule.rule_set -ne 'tailscale-private-networks' -or $index -lt 1 -or $json.route.rules[$index-1].rule_set -ne 'local-lan-networks') {
+            throw "$cfg 的 Tailscale 出站缺少目的地址限制或本地优先规则"
+        }
     }
     $sniffRule = $json.route.rules | Where-Object { $_.action -eq "sniff" }
     $sniffExcludesTs = $sniffRule.rules | Where-Object { $_.preferred_by -contains "tailscale-ep" }
@@ -84,16 +90,16 @@ foreach ($cfg in $tsConfigs) {
         throw "$cfg 仍存在冗余的 100.64.0.0/10 ip_cidr 路由规则"
     }
 
-    # 3.1 验证 Sing-Box 1.14 新特性：dns.timeout 与 ali+google 并行竞态 evaluate + respond
+    # 验证当前 DNS 流程：Google 求值后，国内应答交给 ali。
     if ($json.dns.timeout -ne "5s") {
         throw "$cfg 的 dns.timeout 期望为 5s，实际为 $($json.dns.timeout)"
     }
-    $evalAli = $json.dns.rules | Where-Object { $_.action -eq "evaluate" -and $_.tag -eq "ali" -and $_.server -eq "ali" }
-    $raceAli = $json.dns.rules | Where-Object { $_.match_response -eq "ali" -and $_.rule_set -eq "geoip-cn" -and $_.race -eq $true -and $_.action -eq "respond" }
-    $evalGoogle = $json.dns.rules | Where-Object { $_.action -eq "evaluate" -and $_.tag -eq "google" -and $_.server -eq "google" -and $_.speculative -eq $true }
-    $raceGoogle = $json.dns.rules | Where-Object { $_.match_response -eq "google" -and $_.rule_set -eq "geoip-cn" -and $_.race -eq $true -and $_.action -eq "respond" }
-    if ($null -eq $evalAli -or $null -eq $raceAli -or $null -eq $evalGoogle -or $null -eq $raceGoogle) {
-        throw "$cfg 的 ali+google 并行竞态 evaluate+respond 规则配置不完整"
+    $evaluate = @($json.dns.rules | Where-Object { $_.action -eq 'evaluate' })
+    $cnResponse = @($json.dns.rules | Where-Object { $_.match_response -eq $true -and $_.rule_set -eq 'geoip-cn' })
+    if ($evaluate.Count -ne 1 -or $evaluate[0].server -ne 'google' -or $cnResponse.Count -ne 1 -or $cnResponse[0].server -ne 'ali' -or
+        [Array]::IndexOf($json.dns.rules, $cnResponse[0]) -le [Array]::IndexOf($json.dns.rules, $evaluate[0]) -or
+        @($json.dns.rules | Where-Object { $_.race -or $_.speculative }).Count -gt 0) {
+        throw "$cfg 的 Google 求值与国内 DNS 应答顺序不正确"
     }
 
     # 3.2 验证端侧专属 1.14 新特性与过度防御消除
@@ -211,7 +217,25 @@ if (epBoolEdge.relay_server_port !== 40000 || epBoolEdge.relay_server_static_end
   throw new Error('误传 relay_endpoints=true 时未正确过滤非法静态端点');
 }
 
-console.log('[OK] substore-endpoint.js 广播内网地址、接收地址、Peer Relay 节点动态开关、防 not an ip:port 规范化与 #noCache 过滤 100% 验证通过！');
+const assert = require('node:assert/strict');
+const localRules = config => config.route.rule_set.find(set => set.tag === 'local-lan-networks').rules;
+assert.ok(localRules(resFull)[0].ip_cidr.includes('192.168.1.0/24'));
+assert.deepEqual(localRules(resOff), [{ ip_cidr: ['127.0.0.0/8', '::1/128'] }]);
+for (const platform of ['windows', 'linux', 'openwrt', 'android', 'iphone']) {
+  global.$content = fs.readFileSync(`config/${platform}.json`, 'utf8');
+  global.$arguments = { tag: 'custom-mesh', local_cidrs: '192.168.31.0/24,10.8.0.0/16,8.8.8.8/32,::/0' };
+  delete require.cache[require.resolve('./scripts/substore-endpoint.js')];
+  require('./scripts/substore-endpoint.js');
+  const client = JSON.parse(global.$content);
+  assert.deepEqual(localRules(client), [
+    { ip_cidr: ['127.0.0.0/8', '::1/128'] },
+    { ip_cidr: ['192.168.31.0/24'], default_interface_address: ['192.168.31.0/24'] },
+    { ip_cidr: ['10.8.0.0/16'], default_interface_address: ['10.8.0.0/16'] }
+  ]);
+  assert.ok(!JSON.stringify(client.route.rules).includes('tailscale-ep'));
+  assert.equal(client.route.rules.filter(r => r.outbound === 'custom-mesh').length, 2);
+}
+console.log('[OK] 五端通过端点注入、本地网段、漫游接口与标签回归测试');
 '@
 
 node -e $nodeTest

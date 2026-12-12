@@ -2,6 +2,8 @@
 
 本仓库维护适用于 **Sing-Box 官方内核（1.14+）** 的五端（Windows / Linux / OpenWrt / Android / iPhone）配置与配套 FakeIP 过滤规则集。
 
+Android Root 模板的升级目标为 sing-box `1.15.0-beta.1`。TUN 省略 `stack`，由 1.15 自动启用 sing-tun 自研栈，并以 `dns_mode: hijack` 显式保留 DNS 劫持。`auto_redirect` 通过 SFA 的 Root 服务或 Root shell 启用，热点、转发及预匹配的实际效果取决于手机内核支持。更换客户端或内核版本后，重新载入 Sub-Store 生成的配置即可使用。[1.15 TUN 文档](https://github.com/SagerNet/sing-box/blob/v1.15.0-beta.1/docs/configuration/inbound/tun.md)
+
 ---
 
 ## 1. 目录结构

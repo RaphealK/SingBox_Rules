@@ -4,6 +4,8 @@
 
 Android Root 模板的升级目标为 sing-box `1.15.0-beta.1`。TUN 省略 `stack`，由 1.15 自动启用 sing-tun 自研栈，并以 `dns_mode: hijack` 显式保留 DNS 劫持。`auto_redirect` 通过 SFA 的 Root 服务或 Root shell 启用，热点、转发及预匹配的实际效果取决于手机内核支持。更换客户端或内核版本后，重新载入 Sub-Store 生成的配置即可使用。[1.15 TUN 文档](https://github.com/SagerNet/sing-box/blob/v1.15.0-beta.1/docs/configuration/inbound/tun.md)
 
+Android 连接 `KsRouter` 或 `KsRouter-5G` 时，普通 DNS 优先使用 `local`，进入路由的连接优先走 `🎯 Direct`，包括原本会交给 `tailscale-ep` 的目标。此时用设备的局域网地址访问家中服务。离开这两个 SSID 后，新连接恢复常规分流。SFA 需要能读取当前 Wi-Fi 名称。[SFA Wi-Fi 匹配说明](https://sing-box.sagernet.org/clients/android/features/#tun)
+
 ---
 
 ## 1. 目录结构

@@ -1,82 +1,72 @@
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import path from 'node:path';
 
-const files = ['windows.json', 'openwrt.json', 'linux.json', 'android.json', 'iphone.json'];
+const platforms = ['windows', 'openwrt', 'linux', 'android', 'iphone'];
+const list = value => [value ?? []].flat();
+const hasSet = (rule, tag) => list(rule.rule_set).includes(tag);
+const resolves = (rule, server) => rule.server === server && (rule.action === undefined || rule.action === 'route');
+function checkDns({ servers, rules, final, timeout, strategy }, platform) {
+  assert.equal(strategy, 'prefer_ipv4', '双栈查询优先使用 IPv4');
+  assert.equal(final, 'google', '默认 DNS 应为 google');
+  assert.equal(timeout, '5s', '保留 DNS 全局超时');
 
-console.log('================ 方案二配置一致性与断言测试开始 ================');
-
-let hasError = false;
-
-files.forEach(f => {
-  const p = path.resolve('config', f);
-  if (!fs.existsSync(p)) {
-    console.error(`[FAIL] 文件不存在: ${f}`);
-    hasError = true;
-    return;
+  const magicIndex = rules.findIndex(rule => rule.preferred_by === 'ts-dns' && resolves(rule, 'ts-dns'));
+  assert.ok(magicIndex >= 0, '缺少 MagicDNS 规则');
+  if (platform === 'android') {
+    const homeIndex = rules.findIndex(rule => list(rule.wifi_ssid).length && resolves(rule, 'local'));
+    assert.ok(homeIndex >= 0 && homeIndex < magicIndex, '家庭 Wi-Fi DNS 优先于 MagicDNS');
   }
 
-  const raw = fs.readFileSync(p, 'utf-8');
-  let json;
+  const cnIndex = rules.findIndex(rule => hasSet(rule, 'geosite-cn') && resolves(rule, 'ali'));
+  const foreignIndex = rules.findIndex(rule => hasSet(rule, 'fakeipfilter-!cn') && resolves(rule, 'google'));
+  const evaluate = rules.filter(rule => rule.action === 'evaluate');
+  const responses = rules.filter(rule => rule.match_response === true);
+  assert.equal(evaluate.length, 1, '应仅有一条 DNS 求值规则');
+  assert.equal(responses.length, 1, '应仅有一条 DNS 应答匹配规则');
+  const [probe] = evaluate;
+  const [cnResponse] = responses;
+  const probeIndex = rules.indexOf(probe);
+  const responseIndex = rules.indexOf(cnResponse);
+  assert.ok(magicIndex < cnIndex && cnIndex < foreignIndex && foreignIndex < probeIndex, '直连白名单应优先于 Google 求值');
+  assert.equal(probe.server, 'google');
+  assert.equal(probe.timeout, '2s');
+  assert.equal(probe.type, 'logical');
+  assert.equal(probe.mode, 'and');
+  assert.deepEqual(list(probe.rules.find(rule => rule.query_type)?.query_type), ['A', 'AAAA']);
+  assert.ok(probe.rules.some(rule => hasSet(rule, 'geosite-geolocation-!cn') && rule.invert === true));
+  assert.ok(responseIndex > probeIndex && hasSet(cnResponse, 'geoip-cn') && resolves(cnResponse, 'ali'), 'Google 求值命中国内 IP 后应改用 ali');
+  assert.ok(rules.every(rule => !rule.race && !rule.speculative), '当前 DNS 流程不使用竞速或推测查询');
+
+  const fakeip = servers.find(server => server.tag === 'fakeip');
+  assert.equal(fakeip?.type, 'fakeip');
+  assert.ok(fakeip.inet4_range && fakeip.inet6_range, 'FakeIP 应配置 IPv4 和 IPv6 地址池');
+  const fakeRules = rules.filter(rule => rule.server === 'fakeip');
+  assert.equal(fakeRules.length, 2, '应仅有全局和兜底两条 FakeIP 规则');
+  const [globalFake, fallbackFake] = fakeRules;
+  for (const rule of fakeRules) {
+    assert.deepEqual(list(rule.query_type), ['A', 'AAAA'], '只有 A 和 AAAA 查询应进入 FakeIP');
+    assert.ok(resolves(rule, 'fakeip'));
+  }
+  assert.equal(globalFake.clash_mode, 'Global');
+  assert.ok(magicIndex < rules.indexOf(globalFake) && rules.indexOf(globalFake) < cnIndex);
+  assert.equal(fallbackFake.clash_mode, undefined);
+  assert.equal(fallbackFake.rewrite_ttl, 1);
+  const fallbackIndex = rules.indexOf(fallbackFake);
+  assert.ok(responseIndex < fallbackIndex, '兜底 FakeIP 应在国内应答匹配之后');
+
+  assert.ok(rules.every(rule => !((rule.action === 'reject' || rule.action === 'predefined') &&
+    list(rule.query_type).includes('AAAA'))), 'AAAA 查询应保留正常解析和 FakeIP 兜底');
+}
+
+for (const platform of platforms) {
+  const filename = `${platform}.json`;
+  const dnsConfig = new URL(`../config/${filename}`, import.meta.url);
   try {
-    json = JSON.parse(raw);
-  } catch (err) {
-    console.error(`[FAIL] ${f} JSON 解析失败: ${err.message}`);
-    hasError = true;
-    return;
+    const { dns } = JSON.parse(fs.readFileSync(dnsConfig, 'utf8'));
+    checkDns(dns, platform);
+    console.log(`[PASS] ${filename} DNS 求值、应答分流与 FakeIP 类型校验通过`);
+  } catch (error) {
+    console.error(`[FAIL] ${filename} ${error.message}`);
+    process.exitCode = 1;
   }
-
-  // 1. 断言不含有 evaluate 规则
-  const evaluateRules = json.dns.rules.filter(r => r.action === 'evaluate');
-  if (evaluateRules.length > 0) {
-    console.error(`[FAIL] ${f} 仍包含 evaluate 动作规则！数量: ${evaluateRules.length}`);
-    hasError = true;
-  }
-
-  // 2. 断言不含有 match_response 规则
-  const matchRules = json.dns.rules.filter(r => r.match_response);
-  if (matchRules.length > 0) {
-    console.error(`[FAIL] ${f} 仍包含 match_response 规则！数量: ${matchRules.length}`);
-    hasError = true;
-  }
-
-  // 3. 断言国内白名单规则正常存在
-  const cnRule = json.dns.rules.find(r => {
-    const rs = Array.isArray(r.rule_set) ? r.rule_set : (r.rule_set ? [r.rule_set] : []);
-    return rs.includes('geosite-cn') && r.server === 'ali';
-  });
-  if (!cnRule) {
-    console.error(`[FAIL] ${f} 缺失国内白名单 (geosite-cn -> ali) 规则！`);
-    hasError = true;
-  }
-
-  // 4. 断言 fakeip 回落规则正常存在
-  const isMobile = ['android.json', 'iphone.json'].includes(f);
-  const expectedQueryType = isMobile ? 'A' : ['A', 'AAAA'];
-  const fakeipRule = json.dns.rules.find(r => r.server === 'fakeip' && r.rewrite_ttl === 1);
-  if (!fakeipRule) {
-    console.error(`[FAIL] ${f} 缺失 fakeip 回落规则！`);
-    hasError = true;
-  } else {
-    const qt = fakeipRule.query_type;
-    const qtValid = isMobile ? (qt === 'A') : (Array.isArray(qt) && qt.includes('A') && qt.includes('AAAA'));
-    if (!qtValid) {
-      console.error(`[FAIL] ${f} fakeip query_type 异常: ${JSON.stringify(qt)}`);
-      hasError = true;
-    }
-  }
-
-  // 5. 断言 final 为 google
-  if (json.dns.final !== 'google') {
-    console.error(`[FAIL] ${f} dns.final 期望为 google，实际为: ${json.dns.final}`);
-    hasError = true;
-  }
-
-  console.log(`[PASS] ${f} 方案二断言通过 (无 evaluate、无 DNS 泄露链条、白名单及 FakeIP 完备)`);
-});
-
-if (hasError) {
-  console.error('\n❌ 测试未完全通过，请检查上述错误！');
-  process.exit(1);
-} else {
-  console.log('\n✅ 所有 5 端配置文件均已严格通过方案二自动化校验！');
 }

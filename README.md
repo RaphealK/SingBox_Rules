@@ -12,13 +12,14 @@ Android 连接 `KsRouter` 或 `KsRouter-5G` 时，普通 DNS 优先使用 `local
 
 ```text
 ├── config/
+│   ├── loon_iphone.conf      # Loon 公开模板，订阅与证书在本地设置
 │   ├── windows.json          # Windows 桌面端配置（支持 Bridge 驱动级直连）
 │   ├── linux.json            # Linux 桌面/旁路由端配置（支持内核级 action: bypass）
 │   ├── openwrt.json          # OpenWrt 路由器配置（含 Tailscale/BlockAD/Game 等专属规则）
 │   ├── android.json          # Android 移动端配置（针对 Root 设备，支持内核 bypass + App 包名分流）
 │   └── iphone.json           # iPhone / iPad 移动端配置（适配 iOS 沙盒与原生 Headscale 端点）
 ├── rules/
-│   ├── fakeipfilter-cn.json  # 国内 FakeIP 过滤规则集（走 ali H3 解析真实 IP）
+│   ├── fakeipfilter-cn.json  # 国内 FakeIP 过滤规则集（走阿里 DoH 解析真实 IP）
 │   └── fakeipfilter-!cn.json # 海外 FakeIP 过滤规则集（走 google DoH 解析真实 IP）
 ├── scripts/
 │   └── substore-endpoint.js  # Sub-Store 动态注入 Headscale / Tailscale Endpoint 的专用脚本
@@ -37,17 +38,17 @@ Android 连接 `KsRouter` 或 `KsRouter-5G` 时，普通 DNS 优先使用 `local
 | **快速直连与 Tailscale** | 本地网段优先直连，其余符合条件的国内和私网地址可走 Bridge | 非全局模式下，TUN 入站的国内公网地址可走 `bypass` | 同 Linux，已知本地子网优先于异地同号子网 | 使用 TUN 快速直连和应用分流 | 使用普通直连出站和业务分流 |
 | **TUN 入站** | `platform.http_proxy` (`127.0.0.1:7890`) | `auto_redirect: true`, `exclude_mptcp: true` | `auto_redirect: true`, `exclude_mptcp: true` | `auto_redirect: true`, `strict_route: true`, `platform.http_proxy` | `strict_route: true`, `platform.http_proxy` |
 | **HTTP 下载客户端 (`http_clients`)** | `detour: 🎯 Direct` | `detour: 🎯 Direct` | `detour: 🎯 Direct` | `detour: 🎯 Direct` | `engine: "apple"`, `detour: 🎯 Direct` |
-| **混合入站** | `0.0.0.0:7890` | `0.0.0.0:7890` | `0.0.0.0:7890` | `127.0.0.1:7890`（移动安全绑定） | `127.0.0.1:7890`（移动安全绑定） |
-| **API 服务 (`services[api]`)** | `0.0.0.0:9090`（纯 API，供自建统一面板连接） | `0.0.0.0:9090`（纯 API，供自建统一面板连接） | `0.0.0.0:7714`（纯 API，供自建统一面板连接） | 无（由安卓客户端 UI 接管） | 无（由 iOS 客户端接管） |
+| **混合入站** | `127.0.0.1:7890` | `127.0.0.1:7890` | `127.0.0.1:7890` | `127.0.0.1:7890` | `127.0.0.1:7890` |
+| **API 服务 (`services[api]`)** | `127.0.0.1:9090` | `127.0.0.1:9090` | `127.0.0.1:7714` | 由客户端管理 | 由客户端管理 |
 | **缓存文件** | `store_fakeip: true`, `store_dns: true` | `path: /etc/sing-box/cache.db`, `store_fakeip: true`, `store_dns: true` | `path: /etc/sing-box/cache.db`, `store_fakeip: true`, `store_dns: true` | `store_fakeip: true` | `store_fakeip: true` |
 | **NTP 同步** | 启用 (`cn.pool.ntp.org`, 直连 `🎯 Direct`) | 启用 (`cn.pool.ntp.org`, 直连 `🎯 Direct`) | 无（由 OpenWrt 系统自带 `sysntpd` 接管） | 无 | 无 |
 | **Headscale / Tailscale** | ✅ 原生端点 (`tailscale-ep`) | ✅ 原生端点 (`tailscale-ep`) | ✅ 原生端点 (`tailscale-ep`) | ✅ 原生端点 (`tailscale-ep`) | ✅ 原生端点 (`tailscale-ep`) |
 | **应用包名分流 (`package_name`)** | 无 | 无 | 无 | ✅ 微信/支付宝/网银/高德 App 强制直连防风控 | 无（iOS 系统沙盒限制） |
 | **策略组命名风格** | **统一 Emoji + 英文**（支持各业务组独立选节点） | **统一 Emoji + 英文**（支持各业务组独立选节点） | **统一 Emoji + 英文**（支持各业务组独立选节点） | **统一 Emoji + 英文**（支持各业务组独立选节点） | **统一 Emoji + 英文**（支持各业务组独立选节点） |
-| **DNS 架构** | **DoH (`ali`/`tx`)** + `evaluate` 分流 + `prefer_ipv4` + `timeout: 5s` + FakeIP 双栈 | **DoH (`ali`/`tx`)** + `evaluate` 分流 + `prefer_ipv4` + `timeout: 5s` + FakeIP 双栈 | **DoH (`ali`/`tx`)** + `evaluate` 分流 + `neighbor_domain` + `prefer_ipv4` + `timeout: 5s` + FakeIP 双栈 | **DoH (`ali`/`tx`)** + `evaluate` 分流 + `timeout: 5s` + 纯 IPv4（拦截 AAAA 与 IPv6） | **DoH (`ali`/`tx`)** + `evaluate` 分流 + `timeout: 5s` + 纯 IPv4（拦截 AAAA 与 IPv6） |
+| **DNS 架构** | 阿里／Google DoH、`evaluate`、双栈 FakeIP | 同 Windows | 同 Windows，`local` 可解析 LAN 邻居名称 | 双栈 FakeIP，家庭 Wi-Fi 优先 `local` | 双栈 FakeIP |
 | **Game & Steam 规则** | **三层优化**（国服/下载直连，联机直连，社区/商店代理） | **三层优化**（国服/下载直连，联机直连，社区/商店代理） | **三层优化**（国服/下载直连，联机直连，社区/商店代理） | **三层优化**（国服/下载直连，联机直连，社区/商店代理） | **三层优化**（国服/下载直连，联机直连，社区/商店代理） |
 | **Apple 服务** | 统一直连（`🎯 Direct`） | 统一直连（`🎯 Direct`） | 统一直连（`🎯 Direct`） | 统一直连（`🎯 Direct`） | 统一直连（`🎯 Direct`） |
-| **家庭透明代理与直连模式** | 直连模式（`Direct`）下 DNS 走 `local`（局域网 DHCP），流量走桥接 | 直连模式（`Direct`）下 DNS 走 `local`（局域网 DHCP），流量内核 bypass 直通 | 本机即为透明代理宿主机 | 按所选模式分流，Direct 模式默认使用本地 DNS | 按所选模式分流，Direct 模式默认使用本地 DNS |
+| **家庭透明代理与直连模式** | Direct 模式的普通 DNS 使用 `local`，保留前置规则 | 同 Windows，符合条件时走内核 `bypass` | 家庭透明代理宿主 | 家庭 Wi‑Fi 优先直连并使用 `local`，离家恢复当前模式 | 普通流量按所选模式分流 |
 
 ---
 
@@ -56,14 +57,10 @@ Android 连接 `KsRouter` 或 `KsRouter-5G` 时，普通 DNS 优先使用 `local
 修改以下公共模块时，请保持 `windows.json`、`linux.json`、`openwrt.json`、`android.json`、`iphone.json` 五端同步更新：
 
 ### 3.1 DNS 解析流水线 (`dns`)
-1. **屏蔽 HTTPS/SVCB 与移动端彻底关闭 IPv6**：拒绝 `HTTPS` 和 `SVCB` 查询防止客户端绕过分流；在移动端（`iphone.json` / `android.json`）TUN 入站仅配置 IPv4 地址，前置拒绝 `AAAA` 查询且使用 `ipv4_only` 策略，路由规则拦截所有 `ip_version: 6` 流量，从系统内核层彻底关闭移动端 IPv6 协议族，根治移动网络/公共 Wi-Fi 无公网 IPv6 导致的 Happy Eyeballs 超时与网络假死（Tailscale 走 `100.64.0.0/10` IPv4 互联）。
-2. **MagicDNS 与模式顺序**。通过查询类型过滤后，Tailscale 管理的名称优先交给 `ts-dns`。配置自定义 Headscale 控制域名时，Sub-Store 脚本在 `ts-dns` 前插入该域名的 `ali` 解析规则。其余查询在 `Direct` 模式下使用 `local`，在 `Global` 模式下使用 `fakeip`。OpenWrt 的 `local` 支持通过 `neighbor_domain` 解析局域网邻居主机名。
-3. **DoH 服务器自举**：`tx`（`doh.pub`）通过 `hosts` 预定义 IP（`1.12.12.21` / `120.53.53.53`）解析，避免「用 DNS 解析 DNS」的循环依赖；`ali` 直接使用 IP 形式的 DoH 端点。
-4. **FakeIP 过滤**：
-   - 命中 `fakeipfilter-cn`、`geosite-cn`、`geosite-microsoft@cn`、`geosite-apple`、`geosite-private` $\rightarrow$ 走 `ali` 解析真实国内 IP。
-   - 命中 `fakeipfilter-!cn`（STUN、NTP、游戏联机等不可用 FakeIP 的海外域名） $\rightarrow$ 走 `google`（通过 `🌍 Proxy` 出站）解析真实海外 IP。
-5. **国内域名兜底识别 (`evaluate` + `match_response`，无 race)**：对**非** `geosite-geolocation-!cn`（即疑似国内、但未被 `geosite-cn` 收录）的 `A`/`AAAA` 查询，先用 `google`（携带 `client_subnet: 223.5.5.0/24`）做一次**求值判定**，再通过 `match_response` 检查其响应 IP 是否落在 `geoip-cn` 网段：命中则改用 `ali` 返回**真实国内 IP**（不进 FakeIP），未命中才分配 `fakeip`（`rewrite_ttl: 1`）。
-   > ⚠️ **不要**给该规则加 `race` / `speculative` / `tag`：那会让 `ali` 与 `google` 竞速、并发的国内查询泄露给 Google，导致「DNS 泄露」与「海外 CDN 调度错乱」（详见 `b49ba9f` 的反向教训）。本方案只把 `google` 结果用于**判定**，实际应答始终来自 `ali`。
+1. **地址族**。五端 TUN 和 FakeIP 地址池均支持 IPv4 和 IPv6。DNS 仍拒绝 `HTTPS` 和 `SVCB`，保留 A 和 AAAA 查询。内部域名查询采用 `prefer_ipv4`，也可使用 IPv6 地址。
+2. **MagicDNS 与模式**。Tailscale 管理的名称优先交给 `ts-dns`，Android 在家庭 Wi-Fi 时优先使用 `local`。自定义 Headscale 控制域名由 Sub-Store 注入阿里 DoH 例外。Direct 模式的普通查询使用 `local`，Global 模式和常规兜底仅将 A 和 AAAA 交给 FakeIP。TXT、MX 等查询继续走可处理这些记录的解析规则。
+3. **DoH 上游**。阿里 DoH 使用 IP 地址直连，Google DoH 通过 `🌍 Proxy`，国内及海外过滤表分别指定需要返回真实 IP 的域名。
+4. **国内域名补充识别**。未命中已有分类的 A 和 AAAA 查询可先用 Google DoH 携带 `223.5.5.0/24` ECS 求值。应答匹配 `geoip-cn` 时，再交给阿里 DoH 解析。该过程保持串行。
 
 ### 3.2 新增或调整分流规则
 当需要新增一个业务分流（例如新增规则集与对应策略组）时，按顺序在五端同步修改 3 处：
@@ -78,7 +75,7 @@ Android 连接 `KsRouter` 或 `KsRouter-5G` 时，普通 DNS 优先使用 `local
 ### 3.3 维护 FakeIP 过滤列表 (`rules/`)
 - 若国内应用/网银/本地服务因 FakeIP 异常，将域名补充至 [`rules/fakeipfilter-cn.json`](file:///d:/Git/SingBox_Rules/rules/fakeipfilter-cn.json)。
 - 若海外游戏/语音/STUN/NTP 服务因 FakeIP 异常，将域名补充至 [`rules/fakeipfilter-!cn.json`](file:///d:/Git/SingBox_Rules/rules/fakeipfilter-!cn.json)。
-- 若 Fork 到个人仓库使用，请将五端配置 `route.rule_set` 中 `fakeipfilter-cn` / `fakeipfilter-!cn` 的 `url` 替换为自己的仓库地址。
+- 五端订阅本仓库 `main` 上的两份过滤表，须推送后客户端才会按更新周期获取。Fork 时可将对应 URL 指向自己的仓库。
 
 ---
 
@@ -113,6 +110,7 @@ https://gh-proxy.com/https://raw.githubusercontent.com/xream/scripts/main/surge/
 - **零硬编码默认模板**：默认仅开启 `accept_routes: true`、`listen_port: 41641` 及平台对应的 `ssh_server: true`（`iphone.json` 因 iOS 沙盒限制不开启）。
 - **原生 MagicDNS (`ts-dns`)**：启用 `accept_search_domain: true` 与 `preferred_by: "ts-dns"`，支持单标签短主机名直连。
 - **Tailscale 出站范围**。五端先匹配本地网段，再检查 `preferred_by`。只有已知目标地址或全部 DNS 候选地址都属于 RFC 1918 私网、`100.64.0.0/10` 或 `fc00::/7` 时，才允许走 Tailscale。公私混合应答继续按普通路由处理，`mixed-in` 解析后也执行同一检查。
+- **Tailnet 地址兜底**。本地直连与 Tailscale 匹配之后，如果目标 IP 或全部解析候选都在 `100.64.0.0/10`，其余连接会被拒绝。公私混合应答继续按普通规则处理。Android 家庭 Wi‑Fi 直连是前置例外。
 - **本地子网优先**。本机回环和本设备发布的私有子网优先直连。在固定网关上，可用 `local_cidrs` 补充与远端重叠的本地网段，例如只在 LAN 使用的 IPv6 ULA。
 - **全动态传参注入**：支持按需注入 `control_url`、`hostname`、`auth_key`、`advertise_routes` 及 ACL 标签（如 `tag:admin`、`tag:share`、`tag:relay`、`tag:user`）。
 
@@ -144,8 +142,21 @@ https://gh-proxy.com/https://raw.githubusercontent.com/RaphealK/SingBox_Rules/ma
   - `taildrop_directory` / `taildrop`: Taildrop 文件接收保存目录
   - `state_directory`: 状态持久化目录
   - `advertise_exit_node`: 是否将本节点广播为出口节点（`true` 或 `false`）
-  - `exit_node`: 指定使用的出口节点名称或 IP
-  - `tag`: Endpoint 标签名（默认 `tailscale-ep`）
+  - `exit_node` 指定出口节点名称或 IP。显式传 `none` 可清除已有设置。
+  - `tag` 设置 Endpoint 标签，默认 `tailscale-ep`。
+
+### Windows、Linux 和 OpenWrt 的监听地址
+
+模板中的混合代理和管理 API 默认只监听 `127.0.0.1`。需要从局域网或 Tailnet 访问时，在 Sub-Store 里按设备设置下列参数，并让防火墙只允许可信来源访问。生成后的配置包含认证信息，请通过私有渠道下发。
+
+- `api_listen` 指定本机的私网、Tailnet 或 ULA IP。开启非回环监听必须同时提供至少 16 个字符的 `api_secret`。也可单独给回环 API 设置密钥。
+- `mixed_listen` 指定本机的私网、Tailnet 或 ULA IP，并同时提供 `mixed_username` 和 `mixed_password`。脚本创建一个带认证的入站，沿用本机混合代理的端口和路由规则。系统代理仍可通过 `127.0.0.1:7890` 连接。
+
+### Loon 订阅
+
+Loon 与其 Tailnet 节点使用 `dual`，并启用 IPv6 虚拟接口。IPv6 直连和远端子网访问仍取决于接入网络及 Headscale 已批准的路由。
+
+公开模板中的 `SelfHostNodes` 是停用的占位项。导入模板后，可填入 Sub-Store 上由集合生成的 Loon 分享链接，再启用订阅并在 `Proxy` 里选节点。本地可把含分享 token 的完整配置保存到被 Git 忽略的 `config/loon_iphone.local.conf` 中。
 
 ---
 
@@ -155,7 +166,7 @@ https://gh-proxy.com/https://raw.githubusercontent.com/RaphealK/SingBox_Rules/ma
 1. **防格式混淆**：自带 `User-Agent: sing-box` 请求头，防止 Sub-Store 下发错误的 Clash YAML 格式；
 2. **代理双模回退**：直连拉取失败时自动尝试通过本地混合端口（`127.0.0.1:7890`）代理拉取；
 3. **严格语法预检**：更新覆盖前自动运行 `sing-box check`，非法配置拒绝覆盖；
-4. **零中断平滑热重载**：使用 `SIGHUP` 信号热加载新配置，长连接无感保持；
+4. **配置重载**。脚本使用 `SIGHUP` 加载新配置，既有连接可能需要重连。
 5. **故障自愈回滚**：若重载后服务异常，秒级自动还原上一次备份。
 
 ### 部署与使用

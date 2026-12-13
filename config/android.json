@@ -8,16 +8,17 @@
       {
         "tag": "fakeip",
         "type": "fakeip",
-        "inet4_range": "198.18.0.0/16"
+        "inet4_range": "198.18.0.0/16",
+        "inet6_range": "2001:2::/48"
       },
       {"tag": "ts-dns", "type": "tailscale", "endpoint": "tailscale-ep", "accept_search_domain": true}
     ],
     "rules": [
-      {"query_type": ["HTTPS", "SVCB", "AAAA"], "action": "reject"},
+      {"query_type": ["HTTPS", "SVCB"], "action": "reject"},
       {"wifi_ssid": ["KsRouter", "KsRouter-5G"], "server": "local"},
       {"preferred_by": "ts-dns", "server": "ts-dns"},
       {"clash_mode": "Direct", "server": "local"},
-      {"clash_mode": "Global", "server": "fakeip"},
+      {"clash_mode": "Global", "query_type": ["A", "AAAA"], "server": "fakeip"},
       {
         "rule_set": [
           "fakeipfilter-cn",
@@ -35,17 +36,17 @@
       {
         "type": "logical",
         "mode": "and",
-        "rules": [{"query_type": ["A"]},{"rule_set": "geosite-geolocation-!cn", "invert": true}],
+        "rules": [{"query_type": ["A", "AAAA"]},{"rule_set": "geosite-geolocation-!cn", "invert": true}],
         "action": "evaluate",
         "server": "google",
         "client_subnet": "223.5.5.0/24",
         "timeout": "2s"
       },
       {"match_response": true, "rule_set": "geoip-cn", "server": "ali"},
-      {"query_type": "A", "server": "fakeip", "rewrite_ttl": 1}
+      {"query_type": ["A", "AAAA"], "server": "fakeip", "rewrite_ttl": 1}
     ],
     "final": "google",
-    "strategy": "ipv4_only",
+    "strategy": "prefer_ipv4",
     "timeout": "5s",
     "cache_capacity": 8192,
     "optimistic": {"enabled": true},
@@ -117,7 +118,7 @@
         ],
         "invert": true,
         "action": "sniff",
-        "sniffer": ["http", "tls", "stun", "quic", "dns"],
+        "sniffer": ["http", "tls", "stun", "quic", "dns", "ssh", "bittorrent"],
         "timeout": "100ms"
       },
       {
@@ -131,9 +132,9 @@
       },
       {"wifi_ssid": ["KsRouter", "KsRouter-5G"], "outbound": "🎯 Direct"},
       {"rule_set": "BlockAD", "action": "reject"},
-      {"ip_version": 6, "rule_set": "local-lan-networks", "action": "reject", "no_drop": true},
       {"rule_set": "local-lan-networks", "outbound": "🎯 Direct"},
       {"rule_set": "tailscale-private-networks", "preferred_by": ["tailscale-ep"], "outbound": "tailscale-ep"},
+      {"rule_set": "cgnat-only", "action": "reject", "no_drop": true},
       {
         "type": "logical",
         "mode": "and",
@@ -145,16 +146,25 @@
             "mode": "or",
             "rules": [
               {"ip_is_private": true},
-              {"rule_set": "geoip-cn"}
+              {
+                "type": "logical",
+                "mode": "and",
+                "rules": [
+                  {"rule_set": "geoip-cn"},
+                  {
+                    "type": "logical",
+                    "mode": "or",
+                    "rules": [
+                      {"clash_mode": "Direct"},
+                      {"rule_set": "steam-store-community", "invert": true}
+                    ]
+                  }
+                ]
+              }
             ]
           }
         ],
         "action": "bypass"
-      },
-      {
-        "ip_version": 6,
-        "action": "reject",
-        "no_drop": true
       },
       {
         "package_name": [
@@ -181,6 +191,7 @@
         "no_drop": true
       },
       {"network": "icmp", "action": "resolve"},
+      {"network": "icmp", "rule_set": "cgnat-only", "action": "reject", "no_drop": true},
       {"network": "icmp", "outbound": "🎯 Direct"},
       {"clash_mode": "Direct", "outbound": "🎯 Direct"},
       {"clash_mode": "Global", "outbound": "🌐 Global"},
@@ -196,12 +207,15 @@
       {"rule_set": "geosite-microsoft", "outbound": "Ⓜ️ Microsoft"},
       {"rule_set": "geosite-telegram", "outbound": "✈️ Telegram"},
       {"rule_set": ["geosite-paypal", "geosite-category-cryptocurrency"], "outbound": "💳 Wallet"},
-      {"rule_set": ["geosite-category-games@cn", "geosite-steam@cn", "Game"], "outbound": "🎯 Direct"},
+      {"rule_set": ["geosite-category-games@cn", "geosite-steam@cn"], "outbound": "🎯 Direct"},
+      {"rule_set": "steam-store-community", "outbound": "🎮 Steam"},
+      {"rule_set": "Game", "outbound": "🎯 Direct"},
       {"rule_set": "geosite-steam", "outbound": "🎮 Steam"},
       {"rule_set": "geosite-geolocation-!cn", "outbound": "🌍 Proxy"},
       {"inbound": "mixed-in", "action": "resolve"},
       {"inbound": "mixed-in", "rule_set": "local-lan-networks", "outbound": "🎯 Direct"},
       {"inbound": "mixed-in", "rule_set": "tailscale-private-networks", "preferred_by": ["tailscale-ep"], "outbound": "tailscale-ep"},
+      {"inbound": "mixed-in", "rule_set": "cgnat-only", "action": "reject", "no_drop": true},
       {"inbound": "mixed-in", "ip_is_private": true, "outbound": "🎯 Direct"},
       {"rule_set": "geoip-telegram", "outbound": "✈️ Telegram"},
       {"rule_set": "geoip-cn", "outbound": "🎯 Direct"}
@@ -211,6 +225,37 @@
         "type": "inline",
         "tag": "local-lan-networks",
         "rules": [{"ip_cidr": ["127.0.0.0/8", "::1/128"]}]
+      },
+      {
+        "type": "inline",
+        "tag": "steam-store-community",
+        "rules": [{
+          "domain": [
+            "store.steampowered.com", "steamcommunity.com", "www.steamcommunity.com",
+            "steamstore-a.akamaihd.net", "steamcommunity-a.akamaihd.net", "steamcommunity-a.akamaihd.net.edgesuite.net",
+            "store.akamai.steamstatic.com", "store.cloudflare.steamstatic.com",
+            "community.akamai.steamstatic.com", "community.cloudflare.steamstatic.com"
+          ]
+        }]
+      },
+      {
+        "type": "inline",
+        "tag": "cgnat-only",
+        "rules": [{
+          "type": "logical",
+          "mode": "and",
+          "rules": [
+            {"ip_cidr": "100.64.0.0/10"},
+            {
+              "ip_cidr": [
+                "0.0.0.0/2", "64.0.0.0/3", "96.0.0.0/6", "100.0.0.0/10",
+                "100.128.0.0/9", "101.0.0.0/8", "102.0.0.0/7", "104.0.0.0/5",
+                "112.0.0.0/4", "128.0.0.0/1", "::/0"
+              ],
+              "invert": true
+            }
+          ]
+        }]
       },
       {
         "type": "inline",
@@ -244,7 +289,7 @@
         ],
         "type": "remote",
         "format": "source",
-        "url": "https://gh-proxy.com/https://raw.githubusercontent.com/qichiyuhub/rule/refs/heads/main/rules/{tag}.json"
+        "url": "https://gh-proxy.com/https://raw.githubusercontent.com/RaphealK/SingBox_Rules/refs/heads/main/rules/{tag}.json"
       },
       {
         "tag": [
@@ -305,7 +350,8 @@
       "tag": "tun-in",
       "type": "tun",
       "address": [
-        "172.19.0.1/30"
+        "172.19.0.1/30",
+        "fdfe:dcba:9876::1/126"
       ],
       "auto_route": true,
       "auto_redirect": true,

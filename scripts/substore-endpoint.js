@@ -10,7 +10,7 @@
  * https://gh-proxy.com/https://raw.githubusercontent.com/RaphealK/SingBox_Rules/main/scripts/substore-endpoint.js#control_url=https://headscale.example.com&auth_key=tskey-auth-xxxxxx&hostname=windows-singbox&tags=tag:admin,tag:share,tag:relay,tag:user
  * 
  * 支持的动态参数：
- * - control_url / url: Headscale 协调服务器完整地址（传入后自动注入控制面域名直连 DNS 规则）
+ * - control_url / url: Headscale 协调服务器完整地址（不传则保留已有值，显式传空则清除）
  * - hostname: 节点名称（不传则由 Sing-Box 1.14 自动使用系统主机名/设备名）
  * - tags / advertise_tags: 逗号分隔的 ACL 标签列表，支持：
  *     tag:admin, tag:share, tag:relay, tag:user（可省略 tag: 前缀）
@@ -27,10 +27,12 @@
  * - taildrop_directory / taildrop: Taildrop 隔空传文件保存目录
  * - state_directory: 状态持久化目录
  * - advertise_exit_node: 是否将本节点广播为出口节点，true 或 false
- * - exit_node: 指定使用的出口节点名称或 IP
+ * - exit_node: 指定使用的出口节点名称或 IP，传 none 或空值则清除
  * - exit_node_allow_lan_access: 使用出口节点时是否允许局域网直连，true 或 false
  * - ephemeral: 是否注册为临时节点，true 或 false
  * - tag: Endpoint 标签名称（默认：tailscale-ep）
+ * - api_listen / api_secret: 仅对已有 API 生效。监听指定的私网 IP 时必须同时提供至少 16 个字符的强密钥；省略地址可配置回环访问的密钥。
+ * - mixed_listen / mixed_username / mixed_password: 指定私网 IP 和本机专用的完整账号，额外启用同端口的 mixed-lan-in，供可信局域网的客户端使用。
  */
 
 function safeDecode(str) {
@@ -47,7 +49,7 @@ function cleanValue(val) {
 }
 
 function parseArguments() {
-  let args = {};
+  const args = Object.create(null);
   if (typeof $arguments === "object" && $arguments !== null) {
     Object.keys($arguments).forEach(k => {
       const cleanKey = safeDecode(k).trim();
@@ -269,12 +271,138 @@ function normalizeTags(tagsInput) {
   return parseList(tagsInput).map(t => (t.startsWith("tag:") ? t : `tag:${t}`));
 }
 
+function normalizeDomain(domain) {
+  return typeof domain === "string" ? domain.toLowerCase().replace(/\.$/, "") : "";
+}
+
 function extractHostname(urlStr) {
-  if (!urlStr) return "";
+  if (typeof urlStr !== "string" || !urlStr) return "";
+  const url = /^https?:\/\//i.test(urlStr) ? urlStr : `https://${urlStr}`;
+  let host;
   try {
-    return new URL(urlStr).hostname;
+    host = new URL(url).hostname;
   } catch (e) {
-    return urlStr.replace(/^https?:\/\//, "").split(/[:/]/)[0];
+    // 部分 Sub-Store 运行环境没有 URL。
+    const authority = url.replace(/^https?:\/\//i, "").split(/[/?#]/)[0];
+    host = authority.split("@").pop().replace(/:\d+$/, "");
+  }
+  return /^[a-z0-9_.-]+$/i.test(host) ? normalizeDomain(host) : "";
+}
+
+function updateControlDns(rules, previousHost, host) {
+  let magicIndex = rules.findIndex(rule => rule.server === "ts-dns");
+  const injectedIndex = magicIndex < 0 ? 0 : magicIndex - 1;
+  const candidate = rules[injectedIndex];
+  // 历史输出没有所有权标记；只移除旧域名、字段及注入位置都吻合的单条规则。
+  if (previousHost && previousHost !== host && candidate && Object.keys(candidate).length === 2 &&
+      candidate.server === "ali" && Array.isArray(candidate.domain) && candidate.domain.length === 1 &&
+      normalizeDomain(candidate.domain[0]) === previousHost) {
+    rules.splice(injectedIndex, 1);
+    if (magicIndex >= 0) magicIndex--;
+  }
+  if (!host) return;
+
+  const insertAt = magicIndex < 0 ? 0 : magicIndex;
+  const equivalent = rules.slice(0, magicIndex < 0 ? rules.length : magicIndex).some(rule => {
+    const domains = Array.isArray(rule.domain) ? rule.domain : [rule.domain];
+    return rule.server === "ali" && (rule.action === undefined || rule.action === "route") &&
+      (rule.type === undefined || rule.type === "default") &&
+      Object.keys(rule).every(key => ["domain", "server", "action", "type"].includes(key)) &&
+      domains.some(domain => normalizeDomain(domain) === host);
+  });
+  if (!equivalent) rules.splice(insertAt, 0, { domain: [host], server: "ali" });
+}
+
+function isPrivateListenAddress(address) {
+  if (typeof address !== "string") return false;
+  if (isValidIPv4(address)) return isLocalSubnet(`${address}/32`);
+  if (isValidIPv6(address)) return isLocalSubnet(`${address}/128`);
+  return false;
+}
+
+function isLoopbackListenAddress(address) {
+  return address === "::1" || (typeof address === "string" && address.startsWith("127.") && isValidIPv4(address));
+}
+
+function isStrongApiSecret(secret) {
+  return typeof secret === "string" && /^[\x21-\x7e]{16,}$/.test(secret) &&
+    !/^(.)\1+$/.test(secret) && !/change[-_]?me|placeholder|^(password|passwd|secret|your[-_]?token|example)/i.test(secret);
+}
+
+function apiOrigin(api, address) {
+  const tls = api.tls && api.tls.enabled;
+  const protocol = tls ? "https" : "http";
+  const port = api.listen_port;
+  const host = address.includes(":") ? `[${address}]` : address;
+  const origin = `${protocol}://${host}${port && port !== (tls ? 443 : 80) ? `:${port}` : ""}`;
+  try {
+    return new URL(origin).origin;
+  } catch (e) {
+    return origin;
+  }
+}
+
+function updateApiListener(config, args) {
+  const api = Array.isArray(config.services) && config.services.find(service => service.type === "api");
+  if (!api) return;
+
+  const secret = args.api_secret;
+  const validSecret = isStrongApiSecret(secret);
+  const requested = args.api_listen;
+  const previous = api.listen;
+  const local = isLoopbackListenAddress(previous) ? previous : "127.0.0.1";
+  api.listen = isLoopbackListenAddress(requested) || (validSecret && isPrivateListenAddress(requested)) ? requested : local;
+  if (validSecret) api.secret = secret;
+  else delete api.secret;
+  delete api.access_control_allow_private_network;
+
+  // 旧模板未设置来源时，API 使用通配 CORS；为已有输出补齐同端口的本机来源。
+  const origins = Array.isArray(api.access_control_allow_origin) ? api.access_control_allow_origin : [api.access_control_allow_origin];
+  const previousOrigin = isPrivateListenAddress(previous) ? apiOrigin(api, previous) : "";
+  const allowed = origins.filter(origin => typeof origin === "string" && origin && origin !== "*" && origin !== previousOrigin);
+  if (allowed.length === 0) allowed.push(apiOrigin(api, "127.0.0.1"), apiOrigin(api, "localhost"));
+  if (requested === api.listen) allowed.push(apiOrigin(api, api.listen));
+  api.access_control_allow_origin = [...new Set(allowed)];
+}
+
+function updateMixedRule(rule, enabled, lanTag) {
+  if (rule.inbound !== undefined) {
+    const tags = Array.isArray(rule.inbound) ? rule.inbound : [rule.inbound];
+    if (enabled && tags.includes("mixed-in") && !tags.includes(lanTag)) {
+      rule.inbound = [...tags, lanTag];
+    } else if (!enabled && tags.includes("mixed-in") && tags.includes(lanTag)) {
+      const remaining = tags.filter(tag => tag !== lanTag);
+      rule.inbound = remaining.length === 1 ? remaining[0] : remaining;
+    }
+  }
+  if (rule.type === "logical" && Array.isArray(rule.rules)) {
+    rule.rules.forEach(child => updateMixedRule(child, enabled, lanTag));
+  }
+}
+
+function updateMixedListener(config, args) {
+  if (!Array.isArray(config.inbounds)) return;
+  const mixed = config.inbounds.find(inbound => inbound.type === "mixed" && inbound.tag === "mixed-in");
+  const lanTag = "mixed-lan-in";
+  const previous = config.inbounds.findIndex(inbound => inbound.tag === lanTag);
+  const { mixed_listen: listen, mixed_username: username, mixed_password: password } = args;
+  // SOCKS5 用户名和密码最多各 255 字节；HTTP Basic 的用户名不能含冒号。
+  const managed = previous >= 0 && config.inbounds[previous].type === "mixed";
+  const valid = Boolean(mixed && (previous < 0 || managed) && isPrivateListenAddress(listen) && typeof username === "string" &&
+    /^[\x21-\x7e]{1,255}$/.test(username) && !username.includes(":") &&
+    typeof password === "string" && /^[\x20-\x7e]{1,255}$/.test(password));
+
+  if (mixed && !isLoopbackListenAddress(mixed.listen)) mixed.listen = "127.0.0.1";
+  if (valid) {
+    const lan = { type: "mixed", tag: lanTag, listen, listen_port: mixed.listen_port, users: [{ username, password }] };
+    if (previous < 0) config.inbounds.push(lan);
+    else config.inbounds[previous] = lan;
+  } else if (managed) {
+    config.inbounds.splice(previous, 1);
+  }
+
+  if (config.route && Array.isArray(config.route.rules)) {
+    config.route.rules.forEach(rule => updateMixedRule(rule, valid, lanTag));
   }
 }
 
@@ -284,7 +412,7 @@ function process() {
   try {
     config = isString ? JSON.parse($content) : $content;
   } catch (e) {
-    console.log("解析 Sing-box 配置失败: " + e.message);
+    console.log("解析 Sing-box 配置失败");
     return $content;
   }
 
@@ -295,7 +423,7 @@ function process() {
   const args = parseArguments();
 
   const tag = args.tag || "tailscale-ep";
-  const controlUrl = args.control_url || args.url || "";
+  const controlUrlArg = args.control_url !== undefined ? args.control_url : args.url;
   const authKey = args.auth_key || args.key || "";
   const hostname = args.hostname || "";
   const rawTags = args.advertise_tags || args.tags || "";
@@ -311,6 +439,7 @@ function process() {
   );
 
   const previousTag = (tsEndpoint && tsEndpoint.tag) || "tailscale-ep";
+  const previousControlHost = extractHostname(tsEndpoint && tsEndpoint.control_url);
   if (!tsEndpoint) {
     tsEndpoint = {
       type: "tailscale",
@@ -324,11 +453,10 @@ function process() {
     tsEndpoint.tag = tag;
   }
 
-  // 3. 按需动态注入参数（未传参时主动清理，保持默认不配置）
-  if (controlUrl) {
-    tsEndpoint.control_url = controlUrl;
-  } else {
-    delete tsEndpoint.control_url;
+  // 3. 按需注入参数；只在显式传参时切换或清除现有控制面。
+  if (typeof controlUrlArg === "string") {
+    if (controlUrlArg) tsEndpoint.control_url = controlUrlArg;
+    else delete tsEndpoint.control_url;
   }
   if (authKey) {
     tsEndpoint.auth_key = authKey;
@@ -450,8 +578,9 @@ function process() {
   if (args.advertise_exit_node !== undefined && args.advertise_exit_node !== "") {
     tsEndpoint.advertise_exit_node = parseBool(args.advertise_exit_node, false);
   }
-  if (args.exit_node) {
-    tsEndpoint.exit_node = args.exit_node;
+  if (typeof args.exit_node === "string") {
+    if (args.exit_node && args.exit_node.toLowerCase() !== "none") tsEndpoint.exit_node = args.exit_node;
+    else delete tsEndpoint.exit_node;
   }
   if (args.exit_node_allow_lan_access !== undefined && args.exit_node_allow_lan_access !== "") {
     tsEndpoint.exit_node_allow_lan_access = parseBool(args.exit_node_allow_lan_access, false);
@@ -461,7 +590,7 @@ function process() {
   }
 
   // 4. 自动同步 MagicDNS 与控制面直连 DNS 解析
-  const controlHost = extractHostname(controlUrl);
+  const controlHost = extractHostname(tsEndpoint.control_url);
   if (config.dns) {
     if (Array.isArray(config.dns.servers)) {
       let tsDns = config.dns.servers.find(s => s.type === "tailscale" || s.tag === "ts-dns");
@@ -482,23 +611,7 @@ function process() {
       if (tsDnsRule) {
         tsDnsRule.preferred_by = "ts-dns";
       }
-      // 若传入了自定义 control_url，确保其域名通过 ali 直连解析防止 FakeIP 污染
-      if (controlHost) {
-        const hasHostRule = config.dns.rules.some(
-          r =>
-            (Array.isArray(r.domain) && r.domain.includes(controlHost)) ||
-            (Array.isArray(r.domain_suffix) && r.domain_suffix.some(sfx => controlHost.endsWith(sfx)))
-        );
-        if (!hasHostRule) {
-          const idx = config.dns.rules.findIndex(r => r.server === "ts-dns");
-          const directDnsRule = { domain: [controlHost], server: "ali" };
-          if (idx >= 0) {
-            config.dns.rules.splice(idx, 0, directDnsRule);
-          } else {
-            config.dns.rules.unshift(directDnsRule);
-          }
-        }
-      }
+      updateControlDns(config.dns.rules, previousControlHost, controlHost);
     }
   }
 
@@ -512,6 +625,8 @@ function process() {
     }
   }
 
+  updateApiListener(config, args);
+  updateMixedListener(config, args);
   return isString ? JSON.stringify(config, null, 2) : config;
 }
 

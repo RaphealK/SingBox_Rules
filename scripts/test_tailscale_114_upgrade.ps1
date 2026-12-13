@@ -162,7 +162,7 @@ const epFull = resFull.endpoints[0];
 
 if (epFull.control_url !== 'https://headscale.example.com') throw new Error('control_url 注入失败');
 if (epFull.hostname !== undefined) throw new Error('未传 hostname 时应保持 undefined 由设备自动获取');
-if (epFull.auth_key !== 'tskey-test') throw new Error('auth_key 注入失败或未剥离 #noCache: ' + epFull.auth_key);
+if (epFull.auth_key !== 'tskey-test') throw new Error('auth_key 注入失败或未剥离 #noCache');
 if (epFull.accept_routes !== true) throw new Error('accept_routes=true 注入失败');
 if (epFull.relay_server_port !== 40000) throw new Error('peer_relay=true 自动端口 40000 注入失败');
 if (JSON.stringify(epFull.relay_server_static_endpoints) !== JSON.stringify(['198.51.100.1:40000'])) {
@@ -236,6 +236,121 @@ for (const platform of ['windows', 'linux', 'openwrt', 'android', 'iphone']) {
   assert.equal(client.route.rules.filter(r => r.outbound === 'custom-mesh').length, 2);
 }
 console.log('[OK] 五端通过端点注入、本地网段、漫游接口与标签回归测试');
+
+function generate(input, args) {
+  global.$content = typeof input === 'string' ? input : JSON.stringify(input);
+  global.$arguments = args;
+  delete require.cache[require.resolve('./scripts/substore-endpoint.js')];
+  require('./scripts/substore-endpoint.js');
+  return JSON.parse(global.$content);
+}
+
+const android = JSON.parse(fs.readFileSync('config/android.json', 'utf8'));
+const firstHost = 'headscale.example.com';
+const secondHost = 'other.example.net';
+const firstUrl = `https://${firstHost}`;
+const customFirstRule = { domain: [firstHost], query_type: 'A', server: 'google' };
+const suffixRule = { domain_suffix: [secondHost], server: 'ali' };
+const exactAfterMagic = { domain: secondHost, server: 'ali', action: 'route' };
+android.dns.rules.push(customFirstRule, suffixRule, exactAfterMagic);
+const magicIndex = config => config.dns.rules.findIndex(rule => rule.server === 'ts-dns');
+const exception = host => ({ domain: [host], server: 'ali' });
+const first = generate(android, { control_url: firstUrl, exit_node: 'exit.example.com' });
+const same = generate(first, {});
+assert.equal(same.endpoints[0].control_url, firstUrl);
+assert.deepEqual(same.dns.rules, first.dns.rules);
+assert.deepEqual(first.dns.rules[magicIndex(first) - 1], exception(firstHost));
+assert.deepEqual(first.dns.rules[magicIndex(first) - 2], android.dns.rules.find(rule => rule.wifi_ssid));
+const renamed = generate(same, { url: `https://${secondHost}:8443`, exit_node: 'none', advertise_exit_node: 'true' });
+assert.equal(renamed.endpoints[0].exit_node, undefined);
+assert.equal(renamed.endpoints[0].advertise_exit_node, true);
+assert.deepEqual(renamed.dns.rules[magicIndex(renamed) - 1], exception(secondHost));
+assert.deepEqual(renamed.dns.rules.slice(-3), [customFirstRule, suffixRule, exactAfterMagic]);
+assert.ok(!renamed.dns.rules.some(rule => rule.server === 'ali' && rule.domain?.[0] === firstHost));
+const cleared = generate(renamed, { control_url: '' });
+assert.equal(cleared.endpoints[0].control_url, undefined);
+assert.deepEqual(cleared.dns.rules, android.dns.rules);
+const customExact = { domain: [firstHost, 'user.example.org'], action: 'route', server: 'ali' };
+android.dns.rules.unshift(customExact);
+const reused = generate(android, { control_url: firstUrl });
+assert.deepEqual(reused.dns.rules, android.dns.rules);
+assert.deepEqual(generate(reused, { control_url: '' }).dns.rules, android.dns.rules);
+console.log('[OK] Headscale 保留、切换、清除、用户 DNS 规则及 Android 优先顺序');
+
+const { randomBytes } = require('node:crypto');
+const apiSecret = `api-${randomBytes(20).toString('hex')}`;
+const mixedPass = randomBytes(16).toString('hex');
+const windows = JSON.parse(fs.readFileSync('config/windows.json', 'utf8'));
+const desktopApi = config => config.services.find(service => service.type === 'api');
+const mixed = config => config.inbounds.find(inbound => inbound.tag === 'mixed-in');
+const mixedLan = config => config.inbounds.find(inbound => inbound.tag === 'mixed-lan-in');
+const apiOrigin = (address, config) => `http://${address}:${desktopApi(config).listen_port}`;
+const mixedOptions = { mixed_listen: '192.168.3.4', mixed_username: 'lan-host', mixed_password: mixedPass };
+const localApiOrigin = apiOrigin('localhost', windows);
+const otherOrigin = 'https://dashboard.example.net';
+const legacy = JSON.parse(JSON.stringify(windows));
+desktopApi(legacy).listen = '0.0.0.0';
+desktopApi(legacy).secret = 'passwd';
+desktopApi(legacy).access_control_allow_origin = ['*'];
+desktopApi(legacy).access_control_allow_private_network = true;
+mixed(legacy).listen = '::';
+const defaulted = generate(legacy, {});
+assert.equal(desktopApi(defaulted).listen, '127.0.0.1');
+assert.ok(desktopApi(defaulted).secret === undefined, '默认 API 不保留旧密钥');
+assert.equal(desktopApi(defaulted).access_control_allow_private_network, undefined);
+assert.ok(desktopApi(defaulted).access_control_allow_origin.includes(localApiOrigin));
+assert.ok(!desktopApi(defaulted).access_control_allow_origin.includes('*'));
+assert.equal(mixed(defaulted).listen, '127.0.0.1');
+assert.equal(mixedLan(defaulted), undefined);
+for (const rejected of [
+  { api_listen: '192.168.3.4' },
+  { api_listen: '192.168.3.4', api_secret: 'passwd' },
+  { api_listen: '0.0.0.0', api_secret: apiSecret },
+  { api_listen: '::', api_secret: apiSecret },
+  { api_listen: '8.8.8.8', api_secret: apiSecret }
+]) {
+  assert.equal(desktopApi(generate(windows, rejected)).listen, '127.0.0.1');
+}
+for (const rejected of [
+  { ...mixedOptions, mixed_username: '' },
+  { ...mixedOptions, mixed_password: '' },
+  { ...mixedOptions, mixed_listen: '0.0.0.0' },
+  { ...mixedOptions, mixed_listen: '::' },
+  { ...mixedOptions, mixed_listen: '8.8.8.8' }
+]) {
+  assert.equal(mixedLan(generate(windows, rejected)), undefined);
+}
+desktopApi(windows).access_control_allow_origin.push(otherOrigin);
+const nestedRoute = { type: 'logical', mode: 'and', rules: [{ inbound: 'mixed-in' }], action: 'route', outbound: '🎯 Direct' };
+windows.route.rules.push(nestedRoute);
+const bound = generate(windows, { ...mixedOptions, api_listen: 'fd7a:115c:a1e0::1234', api_secret: apiSecret });
+assert.equal(desktopApi(bound).listen, 'fd7a:115c:a1e0::1234');
+assert.ok(desktopApi(bound).secret === apiSecret, 'API 密钥未正确配置');
+const lanOrigin = apiOrigin('[fd7a:115c:a1e0::1234]', bound);
+for (const origin of [lanOrigin, localApiOrigin, otherOrigin]) {
+  assert.ok(desktopApi(bound).access_control_allow_origin.includes(origin));
+}
+assert.equal(mixed(bound).listen, '127.0.0.1');
+assert.equal(mixedLan(bound).listen_port, mixed(bound).listen_port);
+assert.equal(mixedLan(bound).listen, '192.168.3.4');
+assert.ok(mixedLan(bound).users.length === 1 && mixedLan(bound).users[0].username === 'lan-host' &&
+  mixedLan(bound).users[0].password === mixedPass, 'LAN mixed 账号未正确配置');
+assert.deepEqual(bound.route.rules.at(-1).rules[0].inbound, ['mixed-in', 'mixed-lan-in']);
+assert.equal(bound.route.rules.filter(rule => rule.inbound?.includes('mixed-lan-in')).length,
+  windows.route.rules.filter(rule => rule.inbound?.includes('mixed-in')).length);
+const rerun = generate(bound, { ...mixedOptions, api_listen: desktopApi(bound).listen, api_secret: apiSecret });
+assert.deepEqual(rerun.route.rules, bound.route.rules);
+assert.equal(rerun.inbounds.filter(inbound => inbound.tag === 'mixed-lan-in').length, 1);
+assert.deepEqual(desktopApi(rerun).access_control_allow_origin, desktopApi(bound).access_control_allow_origin);
+const reset = generate(rerun, {});
+assert.deepEqual(reset.route.rules, windows.route.rules);
+assert.equal(mixedLan(reset), undefined);
+assert.equal(desktopApi(reset).listen, '127.0.0.1');
+assert.ok(desktopApi(reset).secret === undefined, '回环 API 不保留上次生成的密钥');
+assert.ok(!desktopApi(reset).access_control_allow_origin.includes(lanOrigin));
+assert.ok(desktopApi(reset).access_control_allow_origin.includes(otherOrigin));
+assert.equal(generate(android, { api_listen: '192.168.3.4', api_secret: apiSecret }).services, undefined);
+console.log('[OK] API 与 mixed 监听通过安全默认值、受控开启、重复生成和撤销回归测试');
 '@
 
 node -e $nodeTest

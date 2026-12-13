@@ -8,7 +8,7 @@
  *   1. 新增 doh.pub(tx) + hosts 自举服务器（避免用 DNS 解析 DNS 的死循环）
  *   2. 新增 evaluate + match_response 无 race 写法：
  *      只拿 google(带中国 ECS) 的结果做"是否属于 CN"的判定，
- *      命中 geoip-cn 就用 ali 返回真实国内 IP，从而根治
+ *      命中 ChinaIPs 就用 ali 返回真实国内 IP，从而根治
  *      "国内域名未收录 geosite-cn → 被判海外 → 走代理" 的问题。
  *   3. 把 BlockAD 从 DNS 层 reject 移除（DNS 层 NXDOMAIN 会让小程序报"网络异常"），
  *      去广告仍在 route 层 reject，功能不丢。
@@ -31,11 +31,11 @@ const EVALUATE_BLOCK = `      {
         "client_subnet": "223.5.5.0/24",
         "timeout": "2s"
       },
-      {"match_response": true, "rule_set": "geoip-cn", "server": "ali"},`;
+      {"match_response": true, "rule_set": "ChinaIPs", "server": "ali"},`;
 
 // 桌面端额外规则：非海外域名的 AAAA 查询交给 ali。
 // 原因：国内域名若本身没有 AAAA 记录（如 sss-web.tastientech.com），
-// evaluate 用 google 查 AAAA 会返回空，无法命中 geoip-cn，最终落到 fakeip
+// evaluate 用 google 查 AAAA 会返回空，无法命中 ChinaIPs，最终落到 fakeip
 // 兜底拿到 fc00::x 假地址。客户端若优先 IPv6 就会连到假 IP 走代理，
 // 实测导致该域名从 0.14s 劣化到 8.5s 甚至失败。
 // 交给 ali 后：有真实 IPv6 返回真实地址；没有则返回空记录，客户端自动回落 IPv4。

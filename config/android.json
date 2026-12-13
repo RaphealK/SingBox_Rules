@@ -28,7 +28,16 @@
           "geosite-private",
           "geosite-category-games@cn",
           "geosite-steam@cn",
-          "Game"
+          "steam-download-direct",
+          "geosite-category-game-platforms-download",
+          "geosite-epicgames",
+          "geosite-nintendo",
+          "geosite-ea",
+          "geosite-blizzard",
+          "geosite-riot",
+          "geosite-taptap",
+          "geosite-playstation",
+          "game-direct-extra"
         ],
         "server": "ali"
       },
@@ -42,7 +51,7 @@
         "client_subnet": "223.5.5.0/24",
         "timeout": "2s"
       },
-      {"match_response": true, "rule_set": "geoip-cn", "server": "ali"},
+      {"match_response": true, "rule_set": "ChinaIPs", "server": "ali"},
       {"query_type": ["A", "AAAA"], "server": "fakeip", "rewrite_ttl": 1}
     ],
     "final": "google",
@@ -150,7 +159,7 @@
                 "type": "logical",
                 "mode": "and",
                 "rules": [
-                  {"rule_set": "geoip-cn"},
+                  {"rule_set": "ChinaIPs"},
                   {
                     "type": "logical",
                     "mode": "or",
@@ -197,6 +206,15 @@
       {"clash_mode": "Global", "outbound": "🌐 Global"},
       {"protocol": ["ssh", "bittorrent"], "outbound": "🎯 Direct"},
       {"rule_set": "geosite-private", "outbound": "🎯 Direct"},
+      {"rule_set": ["geosite-category-games@cn", "geosite-steam@cn", "steam-download-direct"], "outbound": "🎯 Direct"},
+      {"rule_set": "steam-store-community", "outbound": "🎮 Steam"},
+      {
+        "rule_set": [
+          "geosite-category-game-platforms-download", "geosite-epicgames", "geosite-nintendo", "geosite-ea",
+          "geosite-blizzard", "geosite-riot", "geosite-taptap", "geosite-playstation", "game-direct-extra"
+        ],
+        "outbound": "🎯 Direct"
+      },
       {"rule_set": "geosite-apple", "outbound": "🎯 Direct"},
       {"rule_set": "geosite-category-ai-!cn", "outbound": "🤖 AI"},
       {"rule_set": "geosite-youtube", "outbound": "📹 YouTube"},
@@ -207,9 +225,6 @@
       {"rule_set": "geosite-microsoft", "outbound": "Ⓜ️ Microsoft"},
       {"rule_set": "geosite-telegram", "outbound": "✈️ Telegram"},
       {"rule_set": ["geosite-paypal", "geosite-category-cryptocurrency"], "outbound": "💳 Wallet"},
-      {"rule_set": ["geosite-category-games@cn", "geosite-steam@cn"], "outbound": "🎯 Direct"},
-      {"rule_set": "steam-store-community", "outbound": "🎮 Steam"},
-      {"rule_set": "Game", "outbound": "🎯 Direct"},
       {"rule_set": "geosite-steam", "outbound": "🎮 Steam"},
       {"rule_set": "geosite-geolocation-!cn", "outbound": "🌍 Proxy"},
       {"inbound": "mixed-in", "action": "resolve"},
@@ -218,13 +233,32 @@
       {"inbound": "mixed-in", "rule_set": "cgnat-only", "action": "reject", "no_drop": true},
       {"inbound": "mixed-in", "ip_is_private": true, "outbound": "🎯 Direct"},
       {"rule_set": "geoip-telegram", "outbound": "✈️ Telegram"},
-      {"rule_set": "geoip-cn", "outbound": "🎯 Direct"}
+      {"rule_set": "ChinaIPs", "outbound": "🎯 Direct"}
     ],
     "rule_set": [
       {
         "type": "inline",
         "tag": "local-lan-networks",
         "rules": [{"ip_cidr": ["127.0.0.0/8", "::1/128"]}]
+      },
+      {
+        "type": "inline",
+        "tag": "game-direct-extra",
+        "rules": [{
+          "domain": "packagespc.xboxlive.com",
+          "domain_suffix": ["battlenet.com", "sony.com", "tap.io", "taptap.tw", "wr.pvp.net"]
+        }]
+      },
+      {
+        "type": "inline",
+        "tag": "steam-download-direct",
+        "rules": [{
+          "domain": [
+            "dl.steam.ksyna.com", "steampipe.steamcontent.tnkjmec.com", "steamcdn-a.akamaihd.net",
+            "steampipe.akamaized.net", "steampipe-partner.akamaized.net", "steampipe-kr.akamaized.net"
+          ],
+          "domain_suffix": ["cm.steampowered.com", "steamcontent.com", "steamserver.net", "steamusercontent.com"]
+        }]
       },
       {
         "type": "inline",
@@ -309,35 +343,37 @@
           "geosite-category-games@cn",
           "geosite-geolocation-!cn",
           "geosite-cn",
-          "geosite-private"
+          "geosite-private",
+          "geosite-category-game-platforms-download",
+          "geosite-epicgames",
+          "geosite-nintendo",
+          "geosite-ea",
+          "geosite-blizzard",
+          "geosite-riot",
+          "geosite-taptap",
+          "geosite-playstation"
         ],
         "type": "remote",
         "format": "binary",
-        "url": "https://gh-proxy.com/https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/{tag}.srs"
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/{tag}.srs"
       },
       {
         "tag": "geoip-telegram",
         "type": "remote",
         "format": "binary",
-        "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/telegram.srs"
+        "url": "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/srs/telegram.srs"
       },
       {
-        "tag": "geoip-cn",
+        "tag": "ChinaIPs",
         "type": "remote",
         "format": "binary",
-        "url": "https://gh-proxy.com/https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
+        "url": "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/srs/cn.srs"
       },
       {
         "tag": "BlockAD",
         "type": "remote",
         "format": "binary",
         "url": "https://gcore.jsdelivr.net/gh/217heidai/adblockfilters@main/rules/adblocksingbox.srs"
-      },
-      {
-        "tag": "Game",
-        "type": "remote",
-        "format": "binary",
-        "url": "https://gh-proxy.com/https://raw.githubusercontent.com/senshinya/singbox_ruleset/refs/heads/main/rule/Game/Game.srs"
       }
     ],
     "final": "🌍 Proxy",

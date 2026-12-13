@@ -12,6 +12,10 @@ function checkDns({ servers, rules, final, timeout, strategy }, platform) {
 
   const magicIndex = rules.findIndex(rule => rule.preferred_by === 'ts-dns' && resolves(rule, 'ts-dns'));
   assert.ok(magicIndex >= 0, '缺少 MagicDNS 规则');
+  if (platform === 'openwrt') {
+    const lanIndex = rules.findIndex(rule => list(rule.domain_suffix).some(suffix => ['lan', '.lan'].includes(suffix)) && resolves(rule, 'local'));
+    assert.ok(lanIndex > 0 && lanIndex < magicIndex, 'OpenWrt .lan 应先交给家庭 DNS，避免送入外部上游');
+  }
   if (platform === 'android') {
     const homeIndex = rules.findIndex(rule => list(rule.wifi_ssid).length && resolves(rule, 'local'));
     assert.ok(homeIndex >= 0 && homeIndex < magicIndex, '家庭 Wi-Fi DNS 优先于 MagicDNS');
@@ -19,6 +23,8 @@ function checkDns({ servers, rules, final, timeout, strategy }, platform) {
 
   const cnIndex = rules.findIndex(rule => hasSet(rule, 'geosite-cn') && resolves(rule, 'ali'));
   const foreignIndex = rules.findIndex(rule => hasSet(rule, 'fakeipfilter-!cn') && resolves(rule, 'google'));
+  assert.ok(rules.some(rule => hasSet(rule, 'geosite-steam@cn') && resolves(rule, 'ali')));
+  assert.ok(!rules.some(rule => hasSet(rule, 'geosite-steam') && resolves(rule, 'ali')), '通用 Steam 分类不应强制使用国内 DNS');
   const evaluate = rules.filter(rule => rule.action === 'evaluate');
   const responses = rules.filter(rule => rule.match_response === true);
   assert.equal(evaluate.length, 1, '应仅有一条 DNS 求值规则');
@@ -34,7 +40,7 @@ function checkDns({ servers, rules, final, timeout, strategy }, platform) {
   assert.equal(probe.mode, 'and');
   assert.deepEqual(list(probe.rules.find(rule => rule.query_type)?.query_type), ['A', 'AAAA']);
   assert.ok(probe.rules.some(rule => hasSet(rule, 'geosite-geolocation-!cn') && rule.invert === true));
-  assert.ok(responseIndex > probeIndex && hasSet(cnResponse, 'geoip-cn') && resolves(cnResponse, 'ali'), 'Google 求值命中国内 IP 后应改用 ali');
+  assert.ok(responseIndex > probeIndex && hasSet(cnResponse, 'ChinaIPs') && resolves(cnResponse, 'ali'), 'Google 求值命中国内 IP 后应改用 ali');
   assert.ok(rules.every(rule => !rule.race && !rule.speculative), '当前 DNS 流程不使用竞速或推测查询');
 
   const fakeip = servers.find(server => server.tag === 'fakeip');

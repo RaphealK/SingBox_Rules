@@ -12,12 +12,10 @@ foreach ($cfg in $allConfigs) {
     $json = $raw | ConvertFrom-Json
     Write-Host "[OK] JSON 语法解析正确: $cfg" -ForegroundColor Green
 
-    # 验证已去除重复冗余的规则集 geosite-apple@cn, geosite-binance, geosite-okx
-    $geositeSet = $json.route.rule_set | Where-Object { $_.tag -is [array] -and $_.tag -contains "geosite-apple" }
-    foreach ($redundant in @("geosite-apple@cn", "geosite-binance", "geosite-okx")) {
-        if ($geositeSet.tag -contains $redundant) {
-            throw "$cfg 的 route.rule_set 仍包含冗余规则集: $redundant"
-        }
+    # 防止配置重新订阅已归档的业务规则或其转换产物。
+    $obsolete = @($json.route.rule_set | Where-Object { $_.url -match 'blackmatrix7|CloudPassenger/sing-rules|senshinya/singbox_ruleset' })
+    if ($obsolete.Count -gt 0) {
+        throw "$cfg 的 route.rule_set 仍指向旧的业务分流来源"
     }
 }
 
@@ -95,7 +93,7 @@ foreach ($cfg in $tsConfigs) {
         throw "$cfg 的 dns.timeout 期望为 5s，实际为 $($json.dns.timeout)"
     }
     $evaluate = @($json.dns.rules | Where-Object { $_.action -eq 'evaluate' })
-    $cnResponse = @($json.dns.rules | Where-Object { $_.match_response -eq $true -and $_.rule_set -eq 'geoip-cn' })
+    $cnResponse = @($json.dns.rules | Where-Object { $_.match_response -eq $true -and $_.rule_set -eq 'ChinaIPs' })
     if ($evaluate.Count -ne 1 -or $evaluate[0].server -ne 'google' -or $cnResponse.Count -ne 1 -or $cnResponse[0].server -ne 'ali' -or
         [Array]::IndexOf($json.dns.rules, $cnResponse[0]) -le [Array]::IndexOf($json.dns.rules, $evaluate[0]) -or
         @($json.dns.rules | Where-Object { $_.race -or $_.speculative }).Count -gt 0) {

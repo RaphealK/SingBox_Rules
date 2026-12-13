@@ -60,17 +60,20 @@ Android 连接 `KsRouter` 或 `KsRouter-5G` 时，普通 DNS 优先使用 `local
 1. **地址族**。五端 TUN 和 FakeIP 地址池均支持 IPv4 和 IPv6。DNS 仍拒绝 `HTTPS` 和 `SVCB`，保留 A 和 AAAA 查询。内部域名查询采用 `prefer_ipv4`，也可使用 IPv6 地址。
 2. **MagicDNS 与模式**。Tailscale 管理的名称优先交给 `ts-dns`，Android 在家庭 Wi-Fi 时优先使用 `local`。自定义 Headscale 控制域名由 Sub-Store 注入阿里 DoH 例外。Direct 模式的普通查询使用 `local`，Global 模式和常规兜底仅将 A 和 AAAA 交给 FakeIP。TXT、MX 等查询继续走可处理这些记录的解析规则。
 3. **DoH 上游**。阿里 DoH 使用 IP 地址直连，Google DoH 通过 `🌍 Proxy`，国内及海外过滤表分别指定需要返回真实 IP 的域名。
-4. **国内域名补充识别**。未命中已有分类的 A 和 AAAA 查询可先用 Google DoH 携带 `223.5.5.0/24` ECS 求值。应答匹配 `geoip-cn` 时，再交给阿里 DoH 解析。该过程保持串行。
+4. **国内域名补充识别**。未命中已有分类的 A 和 AAAA 查询可先用 Google DoH 携带 `223.5.5.0/24` ECS 求值。应答 IP 命中国内 IPv4 或 IPv6 地址段时，再交给阿里 DoH 解析。该过程保持串行。
 
 ### 3.2 新增或调整分流规则
-当需要新增一个业务分流（例如新增规则集与对应策略组）时，按顺序在五端同步修改 3 处：
-1. **`outbounds`**：
-   - 在业务策略组区域新增 `{"tag": "策略名", "type": "selector", "outbounds": ["日本手动", "狮城手动", "香港手动", "美国手动", "手动选择", "自动选择"]}`。
-   - 将 `"策略名"` 同步加入 `"GLOBAL"` 策略组的 `outbounds` 列表中。
-2. **`route.rules`**：
-   - 在 `geosite-geolocation-!cn` 兜底代理规则**之前**插入对应的 `{"rule_set": "geosite-xxx", "outbound": "策略名"}`。
-3. **`route.rule_set`**：
-   - 将 `"geosite-xxx"` 标签添加至 `SagerNet/sing-geosite` 远程规则集对象的 `tag` 数组中。
+五端 sing-box 的业务域名分类来自 [V2Fly 社区域名库](https://github.com/v2fly/domain-list-community)，客户端直接订阅 [SagerNet 构建的 `.srs`](https://github.com/SagerNet/sing-geosite/tree/rule-set)。AI 使用 `geosite-category-ai-!cn`，先于 Google 和 Microsoft 匹配；微软和 Steam 的国内子集分别使用 `geosite-microsoft@cn`、`geosite-steam@cn`。Steam 商店与社区保留本地精确主机例外，PayPal 和加密货币域名交给 Wallet。
+
+`ChinaIPs` 用于国内 IPv4／IPv6 应答与连接匹配，`geoip-telegram` 用于 Telegram 的字面 IP 连接。两份地址表均由 [Loyalsoldier/geoip](https://github.com/Loyalsoldier/geoip/tree/release/srs) 发布。`BlockAD` 继续使用 217heidai，FakeIP 例外由本仓库维护。
+
+Loon 的 Steam 国内下载、游戏下载等业务继续订阅 [ACL4SSR 文本列表](https://github.com/ACL4SSR/ACL4SSR/tree/master/Clash)。AI 使用 [V2Fly 分类的 strict 文本版](https://surge.bojin.co/geosite/strict/category-ai-!cn)，排在 Google、GitHub 和 Microsoft 之前。[微软国内域名](https://surge.bojin.co/geosite/microsoft@cn)走直连，优先级在 OneDrive 之后、通用 Microsoft 之前。
+
+新增业务分类时，先核对上游类别名称和大小写，再在五端同步修改以下位置。
+
+1. 在 `route.rule_set` 的远程规则集中注册类别，确认对应的 `.srs` 已发布。
+2. 在 `route.rules` 中把具体业务放在覆盖它的宽泛分类之前，例如 YouTube 先于 Google、OneDrive 先于 Microsoft。
+3. 如需独立选择节点，在 `outbounds` 中增加策略组并将其加入 `🌐 Global`。
 
 ### 3.3 维护 FakeIP 过滤列表 (`rules/`)
 - 若国内应用/网银/本地服务因 FakeIP 异常，将域名补充至 [`rules/fakeipfilter-cn.json`](file:///d:/Git/SingBox_Rules/rules/fakeipfilter-cn.json)。
@@ -154,6 +157,8 @@ https://gh-proxy.com/https://raw.githubusercontent.com/RaphealK/SingBox_Rules/ma
 
 ### Loon 订阅
 
+Loon 模板默认启用 [Real IP 与 DNS 分流插件](rules/loon-real-ip.plugin)。需要为域名返回真实 IP 时，在插件的 `[General]` 中更新 `real-ip`。需要指定该域名的 DNS 上游时，再更新插件的 `[Host]`。插件随仓库 `main` 分支发布，可在 Loon 中单独更新。
+
 Loon 与其 Tailnet 节点使用 `dual`，并启用 IPv6 虚拟接口。IPv6 直连和远端子网访问仍取决于接入网络及 Headscale 已批准的路由。
 
 公开模板中的 `SelfHostNodes` 是停用的占位项。导入模板后，可填入 Sub-Store 上由集合生成的 Loon 分享链接，再启用订阅并在 `Proxy` 里选节点。本地可把含分享 token 的完整配置保存到被 Git 忽略的 `config/loon_iphone.local.conf` 中。
@@ -192,7 +197,7 @@ sudo update-singbox.sh -r
 OpenWrt 端配置采用最优雅、最纯粹的 **纯 TUN 原生透明代理架构**：无需在 Sing-Box 中配置任何特殊的 DNS 监听入站，也无需在 OpenWrt 中魔改 UCI 端口！
 
 ### 工作原理与设计优势
-- **dnsmasq 维持系统默认状态**：`dnsmasq` 正常监听 53 端口，专职负责局域网 DHCP IP 下发与 `.lan` 内网主机名解析；
+- **dnsmasq 维持系统默认状态**：`dnsmasq` 监听 53 端口，提供局域网 DHCP 和 `.lan` 内网名称解析。OpenWrt 模板将 `.lan` 查询优先交给 `local`，以便经 Tailnet 回家的 DNS 查询也能得到内网地址。
 - **宿主机解析天然闭环**：路由器本地 `/etc/resolv.conf`（`127.0.0.1:53`）完美生效，`sysntpd` 自动授时与 `opkg update` 无需任何配置即可秒级响应；
 - **TUN 内核级自动劫持 (`auto_redirect`)**：当 `dnsmasq` 或客户端向公网 DNS 发起查询时，UDP 53 流量在经过网络层 OUTPUT / PREROUTING 链时，会被 Sing-Box 的 TUN 驱动无感捕获并自动触发 `{"port": 53, "action": "hijack-dns"}`，统一享受 DoH 极速解析、FakeIP 分流；BlockAD 广告拦截在 **route 层** `reject` 生效（不再于 DNS 层返回 NXDOMAIN，避免小程序因解析失败报「网络异常」）；
 - **零额外端口，零规则跳转**：彻底移除冗余的 5353 监听与 route-options 规则，全端架构高度纯净统一。

@@ -47,13 +47,29 @@ for (const platform of platforms) {
     assert.equal(matchesCgnat(addresses), false, `${platform} unexpected CGNAT match for ${addresses}`);
   }
 
+  const geositeTags = new Set();
+  for (const set of route.rule_set) {
+    for (const tag of [set.tag].flat().filter(tag => tag.startsWith('geosite-'))) {
+      assert.equal(set.type, 'remote', `${platform}: ${tag}`);
+      assert.equal(set.format, 'binary', `${platform}: ${tag}`);
+      const url = set.url.replaceAll('{tag}', tag);
+      assert.equal(url, `https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/${tag}.srs`, `${platform}: ${tag}`);
+      geositeTags.add(tag);
+    }
+  }
+  for (const tag of ['geosite-category-ai-!cn', 'geosite-microsoft@cn', 'geosite-steam@cn']) {
+    assert.ok(geositeTags.has(tag), `${platform} missing official category ${tag}`);
+  }
+
   const exactSteam = route.rule_set.find(set => set.tag === 'steam-store-community').rules[0].domain;
   for (const name of ['store.steampowered.com', 'steamcommunity.com']) assert.ok(exactSteam.includes(name), platform);
   for (const name of ['steamcontent.com', 'steamcdn-a.akamaihd.net']) assert.ok(!exactSteam.includes(name), platform);
-  const chinaGames = index(rule => Array.isArray(rule.rule_set) && rule.rule_set.includes('geosite-steam@cn'));
+  const chinaGames = index(rule => [rule.rule_set].flat().includes('geosite-steam@cn') && rule.outbound === '🎯 Direct');
   const steam = index(rule => rule.rule_set === 'steam-store-community' && rule.outbound === '🎮 Steam');
-  const game = index(rule => rule.rule_set === 'Game' && rule.outbound === '🎯 Direct');
-  assert.ok(mode < chinaGames && chinaGames < steam && steam < game, `${platform} Steam and Game order`);
+  const downloads = index(rule => [rule.rule_set].flat().includes('geosite-category-game-platforms-download') && rule.outbound === '🎯 Direct');
+  assert.ok(mode < chinaGames && chinaGames < steam && steam < downloads, `${platform} Steam and GameDownload order`);
+  const microsoft = index(rule => [rule.rule_set].flat().includes('geosite-microsoft') && rule.outbound === 'Ⓜ️ Microsoft');
+  assert.ok(steam < microsoft, `${platform} Steam community exceptions must precede the Microsoft group`);
 
   if (platform === 'android') {
     const home = index(rule => rule.wifi_ssid);

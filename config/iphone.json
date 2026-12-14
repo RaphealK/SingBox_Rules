@@ -19,8 +19,20 @@
         "type": "logical",
         "mode": "and",
         "rules": [
-          {"network_type": "wifi", "query_type": "AAAA"},
-          {"wifi_ssid": ["KsRouter", "KsRouter-5G"], "invert": true}
+          {"query_type": "AAAA"},
+          {"network_type": "wifi"},
+          {"network_interface_address": {"wifi": ["2000::/3"]}, "invert": true}
+        ],
+        "action": "predefined",
+        "rcode": "NOERROR"
+      },
+      {
+        "type": "logical",
+        "mode": "and",
+        "rules": [
+          {"query_type": "AAAA"},
+          {"network_type": "cellular"},
+          {"network_interface_address": {"cellular": ["2000::/3"]}, "invert": true}
         ],
         "action": "predefined",
         "rcode": "NOERROR"

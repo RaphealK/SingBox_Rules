@@ -62,19 +62,24 @@ function checkDns({ servers, rules, final, timeout, strategy }, platform) {
 
   const mobile = platform === 'android' || platform === 'iphone';
   const predefined = rules.filter(rule => rule.action === 'predefined');
-  assert.deepEqual(predefined, mobile ? [{
+  const capabilityRule = type => ({
     type: 'logical', mode: 'and',
     rules: [
-      { network_type: 'wifi', query_type: 'AAAA' },
-      { wifi_ssid: ['KsRouter', 'KsRouter-5G'], invert: true }
+      { query_type: 'AAAA' },
+      { network_type: type },
+      { network_interface_address: { [type]: ['2000::/3'] }, invert: true }
     ],
     action: 'predefined', rcode: 'NOERROR'
-  }] : [], '仅移动端的非家庭 Wi-Fi 对 AAAA 返回空应答');
+  });
+  assert.deepEqual(predefined, mobile ? [capabilityRule('wifi'), capabilityRule('cellular')] : [],
+    '仅移动端在物理接口无公网 IPv6 时对 AAAA 返回空应答');
   if (mobile) {
     assert.deepEqual(rules.slice(0, rules.indexOf(predefined[0])), [
       { query_type: ['HTTPS', 'SVCB'], action: 'reject' }
-    ], '外部 Wi-Fi 的 AAAA 规则应先于任何 DNS 上游或 FakeIP');
+    ], 'AAAA 能力判断规则应先于任何 DNS 上游或 FakeIP');
   }
+  assert.ok(rules.every(rule => !(JSON.stringify(rule).includes('AAAA') &&
+    JSON.stringify(rule).includes('wifi_ssid'))), 'AAAA 判断不应依赖切网后可能滞留的 SSID');
   assert.ok(rules.every(rule => !(rule.action === 'reject' && list(rule.query_type).includes('AAAA'))),
     'AAAA 查询不应被拒绝');
 }

@@ -57,7 +57,7 @@ Android 连接 `KsRouter` 或 `KsRouter-5G` 时，普通 DNS 优先使用 `local
 修改以下公共模块时，请保持 `windows.json`、`linux.json`、`openwrt.json`、`android.json`、`iphone.json` 五端同步更新：
 
 ### 3.1 DNS 解析流水线 (`dns`)
-1. **地址族**。五端 TUN 和 FakeIP 地址池均支持 IPv4 和 IPv6。DNS 拒绝 `HTTPS` 和 `SVCB`。Android 和 iPhone 在家庭 Wi-Fi（`KsRouter`、`KsRouter-5G`）及蜂窝网络允许 A 和 AAAA 查询，在其他 Wi-Fi 上对 AAAA 返回 `NOERROR` 空应答，A 查询按原规则解析。识别家庭网络需要客户端能读取当前 SSID。内部域名查询采用 `prefer_ipv4`，也可使用 IPv6 地址。
+1. **地址族**。五端 TUN 和 FakeIP 地址池均支持 IPv4 和 IPv6。DNS 拒绝 `HTTPS` 和 `SVCB`。Android 和 iPhone 按**物理接口是否真有公网 IPv6**（`network_interface_address` 判断 `2000::/3`）决定 AAAA：接口无公网 IPv6 时返回 `NOERROR` 空应答，有则正常解析，蜂窝与 Wi-Fi 各自独立判断。不支持 `default_interface_address` 的 Apple 图形客户端用同一能力判断。该判断不依赖 SSID，避免 iOS 切网后 `wifi_ssid` 条件滞留（[sing-box#1497](https://github.com/SagerNet/sing-box/issues/1497)）。内部域名查询采用 `prefer_ipv4`，也可使用 IPv6 地址。
 2. **MagicDNS 与模式**。Tailscale 管理的名称优先交给 `ts-dns`，Android 在家庭 Wi-Fi 时优先使用 `local`。自定义 Headscale 控制域名由 Sub-Store 注入阿里 DoH 例外。Direct 模式的普通查询使用 `local`，Global 模式和常规兜底仅将 A 和 AAAA 交给 FakeIP。TXT、MX 等查询继续走可处理这些记录的解析规则。
 3. **DoH 上游**。阿里 DoH 使用 IP 地址直连，Google DoH 通过 `🌍 Proxy`，国内及海外过滤表分别指定需要返回真实 IP 的域名。
 4. **国内域名补充识别**。未命中已有分类的 A 和 AAAA 查询可先用 Google DoH 携带 `223.5.5.0/24` ECS 求值。应答 IP 命中国内 IPv4 或 IPv6 地址段时，再交给阿里 DoH 解析。该过程保持串行。

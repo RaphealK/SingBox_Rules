@@ -3,7 +3,7 @@
   "dns": {
     "servers": [
       {"tag": "local", "type": "local"},
-      {"tag": "ali", "type": "https", "server": "223.5.5.5"},
+      {"tag": "ali", "type": "h3", "server": "223.5.5.5"},
       {"tag": "google", "type": "https", "server": "8.8.8.8", "detour": "🌍 Proxy"},
       {
         "tag": "fakeip",

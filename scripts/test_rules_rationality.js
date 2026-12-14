@@ -75,7 +75,7 @@ for (const platform of platforms) {
     const home = index(rule => rule.wifi_ssid);
     assert.ok(index(rule => rule.action === 'hijack-dns') < home && home < tailnet);
     assert.deepEqual(route.rules[home], { wifi_ssid: homeNetworks, outbound: '🎯 Direct' });
-    assert.deepEqual(dns.rules[1], { wifi_ssid: homeNetworks, server: 'local' });
+    assert.deepEqual(dns.rules.find(rule => rule.wifi_ssid), { wifi_ssid: homeNetworks, server: 'local' });
     assert.ok(route.rules[0].rules.some(rule => rule.invert && rule.wifi_ssid?.join() === homeNetworks.join()));
   }
   console.log(`[PASS] ${platform} 路由优先级与 CGNAT 匹配边界`);

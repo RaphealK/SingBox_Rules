@@ -15,6 +15,16 @@
     ],
     "rules": [
       {"query_type": ["HTTPS", "SVCB"], "action": "reject"},
+      {
+        "type": "logical",
+        "mode": "and",
+        "rules": [
+          {"network_type": "wifi", "query_type": "AAAA"},
+          {"wifi_ssid": ["KsRouter", "KsRouter-5G"], "invert": true}
+        ],
+        "action": "predefined",
+        "rcode": "NOERROR"
+      },
       {"preferred_by": "ts-dns", "server": "ts-dns"},
       {"clash_mode": "Direct", "server": "local"},
       {"clash_mode": "Global", "query_type": ["A", "AAAA"], "server": "fakeip"},

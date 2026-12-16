@@ -8,39 +8,17 @@
       {
         "tag": "fakeip",
         "type": "fakeip",
-        "inet4_range": "198.18.0.0/16",
-        "inet6_range": "2001:2::/48"
+        "inet4_range": "198.18.0.0/16"
       },
       {"tag": "ts-dns", "type": "tailscale", "endpoint": "tailscale-ep", "accept_search_domain": true}
     ],
     "rules": [
+      {"query_type": "AAAA", "action": "predefined", "rcode": "NOERROR"},
       {"query_type": ["HTTPS", "SVCB"], "action": "reject"},
-      {
-        "type": "logical",
-        "mode": "and",
-        "rules": [
-          {"query_type": "AAAA"},
-          {"network_type": "wifi"},
-          {"network_interface_address": {"wifi": ["2000::/3"]}, "invert": true}
-        ],
-        "action": "predefined",
-        "rcode": "NOERROR"
-      },
-      {
-        "type": "logical",
-        "mode": "and",
-        "rules": [
-          {"query_type": "AAAA"},
-          {"network_type": "cellular"},
-          {"network_interface_address": {"cellular": ["2000::/3"]}, "invert": true}
-        ],
-        "action": "predefined",
-        "rcode": "NOERROR"
-      },
       {"wifi_ssid": ["KsRouter", "KsRouter-5G"], "server": "local"},
       {"preferred_by": "ts-dns", "server": "ts-dns"},
       {"clash_mode": "Direct", "server": "local"},
-      {"clash_mode": "Global", "query_type": ["A", "AAAA"], "server": "fakeip"},
+      {"clash_mode": "Global", "query_type": "A", "server": "fakeip"},
       {
         "rule_set": [
           "fakeipfilter-cn",
@@ -67,17 +45,17 @@
       {
         "type": "logical",
         "mode": "and",
-        "rules": [{"query_type": ["A", "AAAA"]},{"rule_set": "geosite-geolocation-!cn", "invert": true}],
+        "rules": [{"query_type": "A"},{"rule_set": "geosite-geolocation-!cn", "invert": true}],
         "action": "evaluate",
         "server": "google",
         "client_subnet": "223.5.5.0/24",
         "timeout": "2s"
       },
       {"match_response": true, "rule_set": "ChinaIPs", "server": "ali"},
-      {"query_type": ["A", "AAAA"], "server": "fakeip", "rewrite_ttl": 1}
+      {"query_type": "A", "server": "fakeip", "rewrite_ttl": 1}
     ],
     "final": "google",
-    "strategy": "prefer_ipv4",
+    "strategy": "ipv4_only",
     "timeout": "5s",
     "cache_capacity": 8192,
     "optimistic": {"enabled": true},
@@ -126,6 +104,7 @@
   ],
   "route": {
     "rules": [
+      {"ip_version": 6, "action": "reject", "no_drop": true},
       {
         "type": "logical",
         "mode": "and",
@@ -407,10 +386,7 @@
     {
       "tag": "tun-in",
       "type": "tun",
-      "address": [
-        "172.19.0.1/30",
-        "fdfe:dcba:9876::1/126"
-      ],
+      "address": ["172.19.0.1/30"],
       "auto_route": true,
       "auto_redirect": true,
       "dns_mode": "hijack",

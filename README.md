@@ -45,7 +45,7 @@ Android 连接 `KsRouter` 或 `KsRouter-5G` 时，普通 DNS 优先使用 `local
 | **Headscale / Tailscale** | ✅ 原生端点 (`tailscale-ep`) | ✅ 原生端点 (`tailscale-ep`) | ✅ 原生端点 (`tailscale-ep`) | ✅ 原生端点 (`tailscale-ep`) | ✅ 原生端点 (`tailscale-ep`) |
 | **应用包名分流 (`package_name`)** | 无 | 无 | 无 | ✅ 微信/支付宝/网银/高德 App 强制直连防风控 | 无（iOS 系统沙盒限制） |
 | **策略组命名风格** | **统一 Emoji + 英文**（支持各业务组独立选节点） | **统一 Emoji + 英文**（支持各业务组独立选节点） | **统一 Emoji + 英文**（支持各业务组独立选节点） | **统一 Emoji + 英文**（支持各业务组独立选节点） | **统一 Emoji + 英文**（支持各业务组独立选节点） |
-| **DNS 架构** | 阿里／Google DoH、`evaluate`、双栈 FakeIP | 同 Windows | 同 Windows，`local` 可解析 LAN 邻居名称 | 双栈 FakeIP，家庭 Wi-Fi 优先 `local` | 双栈 FakeIP |
+| **DNS 架构** | 阿里／Google DoH、`evaluate`、双栈 FakeIP | 同 Windows | 同 Windows，`local` 可解析 LAN 邻居名称 | 仅 IPv4 FakeIP，家庭 Wi-Fi 优先 `local` | 仅 IPv4 FakeIP |
 | **Game & Steam 规则** | **三层优化**（国服/下载直连，联机直连，社区/商店代理） | **三层优化**（国服/下载直连，联机直连，社区/商店代理） | **三层优化**（国服/下载直连，联机直连，社区/商店代理） | **三层优化**（国服/下载直连，联机直连，社区/商店代理） | **三层优化**（国服/下载直连，联机直连，社区/商店代理） |
 | **Apple 服务** | 统一直连（`🎯 Direct`） | 统一直连（`🎯 Direct`） | 统一直连（`🎯 Direct`） | 统一直连（`🎯 Direct`） | 统一直连（`🎯 Direct`） |
 | **家庭透明代理与直连模式** | Direct 模式的普通 DNS 使用 `local`，保留前置规则 | 同 Windows，符合条件时走内核 `bypass` | 家庭透明代理宿主 | 家庭 Wi‑Fi 优先直连并使用 `local`，离家恢复当前模式 | 普通流量按所选模式分流 |
@@ -57,10 +57,10 @@ Android 连接 `KsRouter` 或 `KsRouter-5G` 时，普通 DNS 优先使用 `local
 修改以下公共模块时，请保持 `windows.json`、`linux.json`、`openwrt.json`、`android.json`、`iphone.json` 五端同步更新：
 
 ### 3.1 DNS 解析流水线 (`dns`)
-1. **地址族**。五端 TUN 和 FakeIP 地址池均支持 IPv4 和 IPv6。DNS 拒绝 `HTTPS` 和 `SVCB`。Android 和 iPhone 按**物理接口是否真有公网 IPv6**（`network_interface_address` 判断 `2000::/3`）决定 AAAA：接口无公网 IPv6 时返回 `NOERROR` 空应答，有则正常解析，蜂窝与 Wi-Fi 各自独立判断。不支持 `default_interface_address` 的 Apple 图形客户端用同一能力判断。该判断不依赖 SSID，避免 iOS 切网后 `wifi_ssid` 条件滞留（[sing-box#1497](https://github.com/SagerNet/sing-box/issues/1497)）。内部域名查询采用 `prefer_ipv4`，也可使用 IPv6 地址。
-2. **MagicDNS 与模式**。Tailscale 管理的名称优先交给 `ts-dns`，Android 在家庭 Wi-Fi 时优先使用 `local`。自定义 Headscale 控制域名由 Sub-Store 注入阿里 DoH 例外。Direct 模式的普通查询使用 `local`，Global 模式和常规兜底仅将 A 和 AAAA 交给 FakeIP。TXT、MX 等查询继续走可处理这些记录的解析规则。
+1. **地址族**。Android 和 iPhone 的 TUN 与 FakeIP 地址池仅配置 IPv4，内部解析采用 `ipv4_only`。Wi-Fi 和蜂窝网络上的 AAAA 查询均返回 `NOERROR` 空应答，进入 sing-box 的 IPv6 连接直接拒绝。Windows、Linux 和 OpenWrt 的 TUN 与 FakeIP 支持双栈，内部解析采用 `prefer_ipv4`。五端均拒绝 `HTTPS` 和 `SVCB` 查询。
+2. **MagicDNS 与模式**。Tailscale 管理的名称优先交给 `ts-dns`，Android 在家庭 Wi-Fi 时优先使用 `local`。自定义 Headscale 控制域名由 Sub-Store 注入阿里 DoH 例外。Direct 模式的普通查询使用 `local`。Global 模式和常规兜底在移动端将 A 查询交给 FakeIP，双栈平台还处理 AAAA。TXT、MX 等查询继续走可处理这些记录的解析规则。
 3. **DoH 上游**。阿里 DoH 使用 IP 地址直连，Google DoH 通过 `🌍 Proxy`，国内及海外过滤表分别指定需要返回真实 IP 的域名。
-4. **国内域名补充识别**。未命中已有分类的 A 和 AAAA 查询可先用 Google DoH 携带 `223.5.5.0/24` ECS 求值。应答 IP 命中国内 IPv4 或 IPv6 地址段时，再交给阿里 DoH 解析。该过程保持串行。
+4. **国内域名补充识别**。未命中已有分类的 A 查询可先用 Google DoH 携带 `223.5.5.0/24` ECS 求值，双栈平台也对 AAAA 查询求值。应答 IP 命中 `ChinaIPs` 时，再交给阿里 DoH 解析。
 
 ### 3.2 新增或调整分流规则
 五端 sing-box 的业务域名分类来自 [V2Fly 社区域名库](https://github.com/v2fly/domain-list-community)，客户端直接订阅 [SagerNet 构建的 `.srs`](https://github.com/SagerNet/sing-geosite/tree/rule-set)。AI 使用 `geosite-category-ai-!cn`，先于 Google 和 Microsoft 匹配；微软和 Steam 的国内子集分别使用 `geosite-microsoft@cn`、`geosite-steam@cn`。Steam 商店与社区保留本地精确主机例外，PayPal 和加密货币域名交给 Wallet。
@@ -159,7 +159,7 @@ https://gh-proxy.com/https://raw.githubusercontent.com/RaphealK/SingBox_Rules/ma
 
 Loon 模板默认启用 [Real IP 与 DNS 分流插件](rules/loon-real-ip.plugin)。需要为域名返回真实 IP 时，在插件的 `[General]` 中更新 `real-ip`。需要指定该域名的 DNS 上游时，再更新插件的 `[Host]`。插件随仓库 `main` 分支发布，可在 Loon 中单独更新。
 
-Loon 与其 Tailnet 节点使用 `dual`，并启用 IPv6 虚拟接口。IPv6 直连和远端子网访问仍取决于接入网络及 Headscale 已批准的路由。
+Loon 与其 Tailnet 节点仅使用 IPv4，IPv6 虚拟接口关闭。访问 Tailnet 节点时可使用其 `100.64.0.0/10` 范围内的 IPv4 地址。
 
 公开模板中的 `SelfHostNodes` 是停用的占位项。导入模板后，可填入 Sub-Store 上由集合生成的 Loon 分享链接，再启用订阅并在 `Proxy` 里选节点。本地可把含分享 token 的完整配置保存到被 Git 忽略的 `config/loon_iphone.local.conf` 中。
 

@@ -6,9 +6,25 @@ const list = value => [value ?? []].flat();
 const hasSet = (rule, tag) => list(rule.rule_set).includes(tag);
 const resolves = (rule, server) => rule.server === server && (rule.action === undefined || rule.action === 'route');
 function checkDns({ servers, rules, final, timeout, strategy }, platform) {
-  assert.equal(strategy, 'prefer_ipv4', '双栈查询优先使用 IPv4');
+  const mobile = platform === 'android' || platform === 'iphone';
+  const addressTypes = mobile ? ['A'] : ['A', 'AAAA'];
+  assert.equal(strategy, mobile ? 'ipv4_only' : 'prefer_ipv4', 'DNS 策略应符合平台地址族');
   assert.equal(final, 'google', '默认 DNS 应为 google');
   assert.equal(timeout, '5s', '保留 DNS 全局超时');
+
+  const predefined = rules.filter(rule => rule.action === 'predefined');
+  if (mobile) {
+    assert.equal(predefined.length, 1, '移动端应只有一条预定义空应答规则');
+    const first = rules[0];
+    assert.deepEqual({ ...first, query_type: list(first.query_type) }, {
+      query_type: ['AAAA'], action: 'predefined', rcode: 'NOERROR'
+    }, '移动端首条 DNS 规则应对任何 AAAA 请求返回空应答');
+  } else {
+    assert.equal(predefined.length, 0, '双栈平台应保留 AAAA 查询');
+  }
+  const serviceBindingIndex = rules.findIndex(rule => rule.action === 'reject' &&
+    ['HTTPS', 'SVCB'].every(type => list(rule.query_type).includes(type)));
+  assert.equal(serviceBindingIndex, mobile ? 1 : 0, 'HTTPS、SVCB 查询应先于上游规则被拒绝');
 
   const magicIndex = rules.findIndex(rule => rule.preferred_by === 'ts-dns' && resolves(rule, 'ts-dns'));
   assert.ok(magicIndex >= 0, '缺少 MagicDNS 规则');
@@ -38,19 +54,21 @@ function checkDns({ servers, rules, final, timeout, strategy }, platform) {
   assert.equal(probe.timeout, '2s');
   assert.equal(probe.type, 'logical');
   assert.equal(probe.mode, 'and');
-  assert.deepEqual(list(probe.rules.find(rule => rule.query_type)?.query_type), ['A', 'AAAA']);
+  assert.deepEqual(list(probe.rules.find(rule => rule.query_type)?.query_type), addressTypes);
   assert.ok(probe.rules.some(rule => hasSet(rule, 'geosite-geolocation-!cn') && rule.invert === true));
   assert.ok(responseIndex > probeIndex && hasSet(cnResponse, 'ChinaIPs') && resolves(cnResponse, 'ali'), 'Google 求值命中国内 IP 后应改用 ali');
   assert.ok(rules.every(rule => !rule.race && !rule.speculative), '当前 DNS 流程不使用竞速或推测查询');
 
   const fakeip = servers.find(server => server.tag === 'fakeip');
   assert.equal(fakeip?.type, 'fakeip');
-  assert.ok(fakeip.inet4_range && fakeip.inet6_range, 'FakeIP 应配置 IPv4 和 IPv6 地址池');
+  assert.ok(fakeip.inet4_range, 'FakeIP 应配置 IPv4 地址池');
+  if (mobile) assert.equal(fakeip.inet6_range, undefined, '移动端应移除 FakeIP IPv6 地址池');
+  else assert.ok(fakeip.inet6_range, '双栈平台应保留 FakeIP IPv6 地址池');
   const fakeRules = rules.filter(rule => rule.server === 'fakeip');
   assert.equal(fakeRules.length, 2, '应仅有全局和兜底两条 FakeIP 规则');
   const [globalFake, fallbackFake] = fakeRules;
   for (const rule of fakeRules) {
-    assert.deepEqual(list(rule.query_type), ['A', 'AAAA'], '只有 A 和 AAAA 查询应进入 FakeIP');
+    assert.deepEqual(list(rule.query_type), addressTypes, 'FakeIP 查询应符合平台地址族');
     assert.ok(resolves(rule, 'fakeip'));
   }
   assert.equal(globalFake.clash_mode, 'Global');
@@ -60,26 +78,6 @@ function checkDns({ servers, rules, final, timeout, strategy }, platform) {
   const fallbackIndex = rules.indexOf(fallbackFake);
   assert.ok(responseIndex < fallbackIndex, '兜底 FakeIP 应在国内应答匹配之后');
 
-  const mobile = platform === 'android' || platform === 'iphone';
-  const predefined = rules.filter(rule => rule.action === 'predefined');
-  const capabilityRule = type => ({
-    type: 'logical', mode: 'and',
-    rules: [
-      { query_type: 'AAAA' },
-      { network_type: type },
-      { network_interface_address: { [type]: ['2000::/3'] }, invert: true }
-    ],
-    action: 'predefined', rcode: 'NOERROR'
-  });
-  assert.deepEqual(predefined, mobile ? [capabilityRule('wifi'), capabilityRule('cellular')] : [],
-    '仅移动端在物理接口无公网 IPv6 时对 AAAA 返回空应答');
-  if (mobile) {
-    assert.deepEqual(rules.slice(0, rules.indexOf(predefined[0])), [
-      { query_type: ['HTTPS', 'SVCB'], action: 'reject' }
-    ], 'AAAA 能力判断规则应先于任何 DNS 上游或 FakeIP');
-  }
-  assert.ok(rules.every(rule => !(JSON.stringify(rule).includes('AAAA') &&
-    JSON.stringify(rule).includes('wifi_ssid'))), 'AAAA 判断不应依赖切网后可能滞留的 SSID');
   assert.ok(rules.every(rule => !(rule.action === 'reject' && list(rule.query_type).includes('AAAA'))),
     'AAAA 查询不应被拒绝');
 }

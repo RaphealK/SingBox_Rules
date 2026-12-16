@@ -37,14 +37,25 @@ for (const platform of platforms) {
     assert.equal(rule.no_drop, true);
   }
 
-  const [allow, outside] = route.rule_set.find(set => set.tag === 'cgnat-only').rules[0].rules;
-  const candidateRange = blockList(allow.ip_cidr);
-  const excludedRange = blockList(outside.ip_cidr);
-  assert.equal(outside.invert, true);
-  const matchesCgnat = addresses => addresses.some(candidateRange) && !addresses.some(excludedRange);
+  function privateAnswerMatcher(tag) {
+    const [rule] = route.rule_set.find(set => set.tag === tag).rules;
+    assert.equal(rule.type, 'logical', `${platform} ${tag}`);
+    assert.equal(rule.mode, 'and', `${platform} ${tag}`);
+    const [allow, outside] = rule.rules;
+    const candidateRange = blockList(allow.ip_cidr);
+    const excludedRange = blockList(outside.ip_cidr);
+    assert.equal(outside.invert, true);
+    return addresses => addresses.some(candidateRange) && !addresses.some(excludedRange);
+  }
+  const matchesCgnat = privateAnswerMatcher('cgnat-only');
   assert.ok(matchesCgnat(['100.64.0.1', '100.127.255.254']), platform);
   for (const addresses of [[], ['100.63.255.255'], ['100.128.0.1'], ['100.64.0.1', '192.168.31.1'], ['100.64.0.1', '2001:4860::1']]) {
     assert.equal(matchesCgnat(addresses), false, `${platform} unexpected CGNAT match for ${addresses}`);
+  }
+  const matchesTailnet = privateAnswerMatcher('tailscale-private-networks');
+  assert.ok(matchesTailnet(['100.64.0.1', '192.168.31.1']), platform);
+  for (const publicAddress of ['8.8.8.8', '2001:4860::1']) {
+    assert.equal(matchesTailnet(['100.64.0.1', publicAddress]), false, `${platform} Tailscale 混合应答含 ${publicAddress}`);
   }
 
   const geositeTags = new Set();
@@ -76,7 +87,9 @@ for (const platform of platforms) {
     assert.ok(index(rule => rule.action === 'hijack-dns') < home && home < tailnet);
     assert.deepEqual(route.rules[home], { wifi_ssid: homeNetworks, outbound: '🎯 Direct' });
     assert.deepEqual(dns.rules.find(rule => rule.wifi_ssid), { wifi_ssid: homeNetworks, server: 'local' });
-    assert.ok(route.rules[0].rules.some(rule => rule.invert && rule.wifi_ssid?.join() === homeNetworks.join()));
+    const tsResolve = index(rule => rule.action === 'resolve' && rule.server === 'ts-dns');
+    assert.ok(tsResolve >= 0 && tsResolve < home &&
+      route.rules[tsResolve].rules.some(rule => rule.invert && rule.wifi_ssid?.join() === homeNetworks.join()));
   }
   console.log(`[PASS] ${platform} 路由优先级与 CGNAT 匹配边界`);
 }
